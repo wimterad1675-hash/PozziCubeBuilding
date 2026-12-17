@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Pozzi Cube</title>
+</head>
+<body>
+  <div id="mainMenu">
+    <div id="nickBox"><input type="text" id="nickInput" maxlength="16" placeholder="Ник"></div>
+    <img id="menuLogo" src="pozzicubelogo.png" alt="Pozzi Cube">
+    <button id="multiplayerBtn" class="menu-bottom-btn">мультіплеер</button>
+    <button id="singleplayerBtn" class="menu-bottom-btn">одиночная<br>ігра</button>
+    <div id="singleModal">
+      <div id="modalTopRow">
+        <button id="createWorldBtn">создать новый мир</button>
+        <button id="closeModalBtn">✕</button>
+      </div>
+      <button id="loadWorldMenuBtn">загрузить мир</button>
+    </div>
+  </div>
+  <input type="file" id="importInput" accept=".pozzic,.json,application/octet-stream" style="display:none">
+  <div id="gameHud">
+    <div id="crosshair"></div>
+    <div id="camBtn">
+      <svg viewBox="0 0 50 40">
+        <path d="M 10 14 A 5 5 0 0 1 20 14" fill="none" stroke="white" stroke-width="2.5"/>
+        <path d="M 20 14 A 5 5 0 0 1 30 14" fill="none" stroke="white" stroke-width="2.5"/>
+        <rect x="4" y="14" width="26" height="20" rx="2" fill="none" stroke="white" stroke-width="2.5"/>
+        <line x1="30" y1="19" x2="46" y2="12" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+        <line x1="30" y1="29" x2="46" y2="36" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+      <span id="camNum">1</span>
+    </div>
+    <div id="savePanel">
+      <button id="exportBtn" class="win-btn" title="сохранить мир (.pozzic)">💾</button>
+      <button id="exitMenuBtn" class="win-btn">выход</button>
+    </div>
+    <div id="invBtn"><br>инвертарь</div>
+      <div id="quickInvModal">
+      <div class="inv-tabs">
+        <div id="tabCubes1" class="inv-tab active">кубы 1</div>
+        <div id="tabCubes2" class="inv-tab">кубы 2</div>
+        <div id="tabHouses" class="inv-tab">другое</div>
+        <div id="tabWeapons" class="inv-tab">оружия</div>
+        <div id="tabVehicles" class="inv-tab">машины</div>
+      </div>
+      <div id="invCubes1Grid" class="inv-grid"></div>
+      <div id="invCubes2Grid" class="inv-grid" style="display:none"></div>
+      <div id="invHousesGrid" class="inv-grid" style="display:none"></div>
+      <div id="invWeaponsGrid" class="inv-grid" style="display:none"></div>
+      <div id="invVehiclesGrid" class="inv-grid" style="display:none"></div>
+    </div>
+    <div id="blockSelector">
+      <div id="faceTop" class="cube-face"></div>
+      <div id="faceLeft" class="cube-face"></div>
+      <div id="faceRight" class="cube-face"></div>
+      <span id="blockIdLabel">1</span>
+    </div>
+    <div id="ammoHud" style="display:none;position:fixed;bottom:14%;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.55);padding:3px 10px;border-radius:6px;font-size:12px;z-index:25;">АК-47: 30 / 30</div>
+    <div id="centerItemBar" style="position:fixed;left:50%;bottom:2%;transform:translateX(-50%);display:flex;gap:8px;z-index:25;">
+      <button id="dropBtn" style="display:none;width:10vmin;height:10vmin;background:rgba(0,0,0,0.65);border:2px solid rgba(255,255,255,0.45);border-radius:6px;color:white;font-size:clamp(8px,2.2vmin,12px);align-items:center;justify-content:center;text-align:center;padding:2px;box-sizing:border-box;cursor:pointer;">выбросить</button>
+      <button id="takeItemBtn" style="display:none;width:10vmin;height:10vmin;background:rgba(15,165,35,0.8);border:2px solid #99ffaa;border-radius:6px;color:white;font-size:clamp(9px,2.4vmin,13px);align-items:center;justify-content:center;text-align:center;padding:2px;box-sizing:border-box;cursor:pointer;">взять</button>
+      <button id="rotateItemBtn" style="display:none;width:10vmin;height:10vmin;background:rgba(0,0,0,0.65);border:2px solid rgba(255,255,255,0.45);border-radius:6px;color:white;font-size:clamp(8px,2.2vmin,12px);align-items:center;justify-content:center;text-align:center;padding:2px;box-sizing:border-box;cursor:pointer;">повернуть</button>
+    </div>
+    <div id="joyZone"><div id="joyStick"></div></div>
+    <button id="jumpBtn" class="action-btn"><svg viewBox="0 0 24 24" style="width:100%;height:100%"><path d="M12 4 L5 11 M12 4 L19 11 M12 4 L12 20" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="buildBtn" class="action-btn">строить</button>
+    <button id="fireBtn" class="action-btn" style="display:none;bottom:calc(2% + 25vmin + 2%);background:rgba(210,45,30,0.8);border:2px solid #ff9988;border-radius:10px;text-shadow:1px 1px 2px black;">ОГОНЬ</button>
+    <button id="breakBtn" class="action-btn"><svg viewBox="0 0 24 24" style="width:100%;height:100%"><rect x="3" y="3" width="18" height="18" rx="2" fill="rgba(0,0,0,0.2)" stroke="rgba(255,255,255,0.65)" stroke-width="1.8"/><path d="M7.5 7.5 L16.5 16.5 M16.5 7.5 L7.5 16.5" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round"/></svg></button>
+    <button id="spawnAmbaBtn" class="action-btn">заспавнить<br>амбатукама</button>
+    <button id="rotBuildBtn" class="action-btn" style="bottom:calc(2% + 25vmin + 2% + 14vmin + 2%);right:calc(2% + 14vmin + 2%);background:rgba(0,0,0,0.55);border:2px solid rgba(255,255,255,0.45);border-radius:50%;font-size:12px;">↻ 0°</button>
+  </div>
+  <canvas id="glCanvas"></canvas>
+  <script src="ui.js"></script>
+  <script src="engine.js"></script>
+  <script src="player.js"></script>
+  <script src="world.js"></script>
+  <script src="entities.js"></script>
+  <script src="house_geo.js"></script>
+  <script src="house_logic.js"></script>
+  <script src="rotation.js"></script>
+   <script src="weapon.js"></script>
+  <script src="item.js"></script>
+  <script src="vehicle.js"></script>
+  <script src="save.js"></script>
+  <script src="menu.js"></script>
+   <script src="skins.js"></script>
+  <script src="audio.js"></script>
+  <script src="presets.js"></script>
+  <script src="sky.js"></script>
+  <script src="pozzimobe.js"></script>
+  <script src="multiplayer.js"></script>
+   <script src="mpSyncExtra.js"></script>
+  <script src="mpAdminUI.js"></script>
+</body>
+</html>

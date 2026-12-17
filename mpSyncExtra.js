@@ -1,0 +1,375 @@
+const knownRotUids = new Set();
+const knownItemUids = new Set();
+const knownVehUids = new Set();
+const knownHouseUids = new Map();
+
+function makeNetUid() {
+  return 'u_' + Math.random().toString(36).slice(2, 9);
+}
+
+function leaveMultiplayerRoom() {
+  if (typeof mpSocket !== 'undefined' && mpSocket) {
+    try { mpSocket.onclose = null; mpSocket.close(); } catch (e) {}
+    mpSocket = null;
+  }
+  if (typeof mpConnected !== 'undefined') mpConnected = false;
+  if (typeof mpIsHost !== 'undefined') mpIsHost = false;
+  if (typeof mpRoomCode !== 'undefined') mpRoomCode = '';
+  if (typeof remotePlayers !== 'undefined') remotePlayers.clear();
+  if (typeof pendingBlockBatches !== 'undefined') pendingBlockBatches.clear();
+  if (typeof outboundBlockQueue !== 'undefined') outboundBlockQueue.length = 0;
+  if (typeof roomBadge !== 'undefined') roomBadge.style.display = 'none';
+  knownRotUids.clear(); knownItemUids.clear(); knownVehUids.clear(); knownHouseUids.clear();
+}
+
+setInterval(() => {
+  const menu = document.getElementById('mainMenu');
+  if (menu && menu.style.display !== 'none' && typeof mpConnected !== 'undefined' && mpConnected) {
+    leaveMultiplayerRoom();
+  }
+}, 200);
+
+if (typeof rotateItemBtn !== 'undefined' && rotateItemBtn) {
+  const sendItemRot = () => {
+    if (typeof mpConnected !== 'undefined' && mpConnected && typeof targetedPlacedItem !== 'undefined' && targetedPlacedItem && targetedPlacedItem.uid) {
+      broadcastPacket({
+        type: 'C22_ItemRot',
+        uid: targetedPlacedItem.uid,
+        rotY: Number((targetedPlacedItem.rotY || 0).toFixed(3)),
+        rotX: Number((targetedPlacedItem.rotX || 0).toFixed(3))
+      });
+    }
+  };
+  rotateItemBtn.addEventListener('touchstart', () => setTimeout(sendItemRot, 15), { passive: true });
+  rotateItemBtn.addEventListener('mousedown', () => setTimeout(sendItemRot, 15));
+}
+
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected) return;
+
+  if (typeof rotatedBlocks !== 'undefined') {
+    const curUids = new Set();
+    for (let i = 0; i < rotatedBlocks.length; i++) {
+      const rb = rotatedBlocks.at(i);
+      if (!rb.uid) {
+        rb.uid = makeNetUid();
+        knownRotUids.add(rb.uid);
+        broadcastPacket({ type: 'C20_ObjAdd', kind: 'rot', uid: rb.uid, data: new Array(rb.x, rb.y, rb.z, rb.id, Number((rb.rotY || 0).toFixed(4))) });
+      }
+      curUids.add(rb.uid);
+    }
+    for (const uid of knownRotUids) {
+      if (!curUids.has(uid)) {
+        knownRotUids.delete(uid);
+        broadcastPacket({ type: 'C21_ObjDel', kind: 'rot', uid: uid });
+      }
+    }
+  }
+
+  if (typeof droppedItems !== 'undefined') {
+    const curUids = new Set();
+    for (let i = 0; i < droppedItems.length; i++) {
+      const it = droppedItems.at(i);
+      if (!it.uid) {
+        it.uid = makeNetUid();
+        knownItemUids.add(it.uid);
+        broadcastPacket({
+          type: 'C20_ObjAdd', kind: 'item', uid: it.uid,
+          data: new Array(
+            it.placedOnBlock ? 1 : 0,
+            Number(it.x.toFixed(2)), Number(it.y.toFixed(2)), Number(it.z.toFixed(2)),
+            Number((it.supX || 0).toFixed(2)), Number((it.supY || 0).toFixed(2)), Number((it.supZ || 0).toFixed(2)),
+            Number((it.vx || 0).toFixed(2)), Number((it.vy || 0).toFixed(2)), Number((it.vz || 0).toFixed(2)),
+            Number((it.rotY || 0).toFixed(3)), Number((it.rotX || 0).toFixed(3)),
+            it.ammo !== undefined ? it.ammo : 30
+          )
+        });
+      }
+      curUids.add(it.uid);
+    }
+    for (const uid of knownItemUids) {
+      if (!curUids.has(uid)) {
+        knownItemUids.delete(uid);
+        broadcastPacket({ type: 'C21_ObjDel', kind: 'item', uid: uid });
+      }
+    }
+  }
+
+  if (typeof vehicles !== 'undefined') {
+    const curUids = new Set();
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles.at(i);
+      if (!v.uid) {
+        v.uid = makeNetUid();
+        knownVehUids.add(v.uid);
+        broadcastPacket({ type: 'C20_ObjAdd', kind: 'veh', uid: v.uid, data: new Array(Number(v.x.toFixed(2)), Number(v.y.toFixed(2)), Number(v.z.toFixed(2)), Number((v.rotY || 0).toFixed(3))) });
+      }
+      curUids.add(v.uid);
+    }
+    for (const uid of knownVehUids) {
+      if (!curUids.has(uid)) {
+        knownVehUids.delete(uid);
+        broadcastPacket({ type: 'C21_ObjDel', kind: 'veh', uid: uid });
+      }
+    }
+  }
+}, 50);
+const recentlyKilledMobs = new Array();
+let lastClientMobCount = -1;
+
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected || mpIsHost || typeof entities === 'undefined') return;
+  if (lastClientMobCount !== -1 && entities.length < lastClientMobCount && !window._mpSuppressMobKill) {
+    const alive = new Array();
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities.at(i);
+      alive.push(new Array(Number(e.x.toFixed(1)), Number(e.z.toFixed(1))));
+    }
+    if (Array.isArray(window._prevClientMobs)) {
+      for (let i = 0; i < window._prevClientMobs.length; i++) {
+        const pm = window._prevClientMobs.at(i);
+        const stillThere = alive.some(a => Math.hypot(pm.x - a.at(0), pm.z - a.at(1)) < 2.5);
+        if (!stillThere) recentlyKilledMobs.push({ x: pm.x, z: pm.z, until: Date.now() + 2500 });
+      }
+    }
+    broadcastPacket({ type: 'C12_ClientMobKilled', alive: alive });
+  }
+  lastClientMobCount = entities.length;
+  window._prevClientMobs = entities.map(e => ({ x: e.x, z: e.z }));
+}, 50);
+
+const breakBtnEl = document.getElementById('breakBtn');
+if (breakBtnEl) {
+  const tryBreakLookedCar = () => {
+    if (typeof vehicles === 'undefined' || vehicles.length === 0) return;
+    const dirX = -Math.sin(yaw) * Math.cos(pitch), dirY = Math.sin(pitch), dirZ = -Math.cos(yaw) * Math.cos(pitch);
+    for (let i = vehicles.length - 1; i >= 0; i--) {
+      const v = vehicles.at(i);
+      const vx = v.x - playerPos.x, vy = (v.y + 0.9) - playerPos.y, vz = v.z - playerPos.z;
+      const dist = Math.hypot(vx, vy, vz);
+      if (dist < 5.5 && dist > 0.1 && (vx * dirX + vy * dirY + vz * dirZ) / dist > 0.85) {
+        if (typeof seatedVehicle !== 'undefined' && seatedVehicle === v) seatedVehicle = null;
+        vehicles.splice(i, 1);
+        break;
+      }
+    }
+  };
+  breakBtnEl.addEventListener('touchstart', tryBreakLookedCar, { capture: true, passive: true });
+  breakBtnEl.addEventListener('mousedown', tryBreakLookedCar, { capture: true });
+}
+
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected || typeof placedHouses === 'undefined') return;
+  const curUids = new Set();
+  for (let i = 0; i < placedHouses.length; i++) {
+    const h = placedHouses.at(i);
+    const rY = Number((h.rotY || 0).toFixed(4));
+    const stateStr = rY + '|' + JSON.stringify(h.partsAlive);
+    if (!h.uid) {
+      h.uid = makeNetUid();
+      knownHouseUids.set(h.uid, stateStr);
+      broadcastPacket({ type: 'C20_ObjAdd', kind: 'house', uid: h.uid, data: new Array(h.x, h.y, h.z, rY, h.partsAlive.slice()) });
+    } else if (knownHouseUids.get(h.uid) !== stateStr) {
+      knownHouseUids.set(h.uid, stateStr);
+      broadcastPacket({ type: 'C23_HouseParts', uid: h.uid, rotY: rY, parts: h.partsAlive.slice() });
+    }
+    curUids.add(h.uid);
+  }
+  for (const uid of knownHouseUids.keys()) {
+    if (!curUids.has(uid)) {
+      knownHouseUids.delete(uid);
+      broadcastPacket({ type: 'C21_ObjDel', kind: 'house', uid: uid });
+    }
+  }
+}, 60);
+
+let lastSentCarIdx = -1;
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected || typeof vehicles === 'undefined') return;
+  const curCarIdx = (typeof seatedVehicle !== 'undefined' && seatedVehicle) ? vehicles.indexOf(seatedVehicle) : -1;
+  if (curCarIdx !== lastSentCarIdx) {
+    lastSentCarIdx = curCarIdx;
+    broadcastPacket({ type: 'C10_CarSeatState', carIdx: curCarIdx });
+  }
+  if (curCarIdx !== -1 && vehicles.at(curCarIdx)) {
+    const v = vehicles.at(curCarIdx);
+    broadcastPacket({
+      type: 'C11_CarMoveSingle', idx: curCarIdx,
+      x: Number(v.x.toFixed(2)), y: Number(v.y.toFixed(2)), z: Number(v.z.toFixed(2)),
+      rotY: Number((v.rotY || 0).toFixed(3)), wheelSpin: Number((v.wheelSpin || 0).toFixed(2))
+    });
+  }
+}, 40);
+
+let lastSentPosStr = '';
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected) return;
+  const nickEl = document.getElementById('nickInput');
+  const px = Number(playerPos.x.toFixed(2)), py = Number(playerPos.y.toFixed(2)), pz = Number(playerPos.z.toFixed(2));
+  const yw = Number(yaw.toFixed(2)), pt = Number(pitch.toFixed(2));
+  const sk = typeof currentSkinIndex !== 'undefined' ? currentSkinIndex : 0;
+  const ey = typeof currentEyeIndex !== 'undefined' ? currentEyeIndex : 0;
+  const stateStr = `${px},${py},${pz},${yw},${pt},${sk},${ey}`;
+  if (stateStr === lastSentPosStr && Math.random() > 0.15) return;
+  lastSentPosStr = stateStr;
+
+  broadcastPacket({
+    type: 'C01_MoveAndLook',
+    nick: nickEl && nickEl.value.trim() ? nickEl.value.trim() : 'Игрок',
+    x: px, y: py, z: pz, yaw: yw, pitch: pt, skinIdx: sk, eyeIdx: ey
+  });
+  const now = Date.now();
+  for (const [id, rp] of remotePlayers) {
+    if (now - rp.lastSeen > 5000) remotePlayers.delete(id);
+  }
+}, 40);
+const baseHandleExtra = handleIncomingPacket;
+handleIncomingPacket = function(senderId, pkt) {
+  if (!pkt || !pkt.type) return;
+
+  if (pkt.type === 'S14_VehListSync') return;
+
+  if (pkt.type === 'S09_EntitiesSync' && !mpIsHost && Array.isArray(pkt.mobs)) {
+    const now = Date.now();
+    pkt.mobs = pkt.mobs.filter(m => !recentlyKilledMobs.some(k => now < k.until && Math.hypot(m.at(1) - k.x, m.at(3) - k.z) < 3.5));
+    window._mpSuppressMobKill = true;
+  }
+
+  baseHandleExtra(senderId, pkt);
+
+  if (pkt.type === 'S09_EntitiesSync' && !mpIsHost) {
+    lastClientMobCount = typeof entities !== 'undefined' ? entities.length : -1;
+    window._prevClientMobs = typeof entities !== 'undefined' ? entities.map(e => ({ x: e.x, z: e.z })) : new Array();
+    window._mpSuppressMobKill = false;
+  }
+  else if (pkt.type === 'C12_ClientMobKilled' && mpIsHost && typeof entities !== 'undefined' && Array.isArray(pkt.alive)) {
+    for (let i = entities.length - 1; i >= 0; i--) {
+      const e = entities.at(i);
+      if (!pkt.alive.some(a => Math.hypot(e.x - a.at(0), e.z - a.at(1)) < 4.5)) entities.splice(i, 1);
+    }
+  }
+  else if (pkt.type === 'C20_ObjAdd') {
+    const d = pkt.data;
+    if (pkt.kind === 'rot' && typeof rotatedBlocks !== 'undefined' && !knownRotUids.has(pkt.uid)) {
+      knownRotUids.add(pkt.uid);
+      rotatedBlocks.push({ uid: pkt.uid, x: d.at(0), y: d.at(1), z: d.at(2), id: d.at(3), rotY: d.at(4) });
+      lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity };
+      rotMeshDirty = true;
+    }
+    else if (pkt.kind === 'item' && typeof droppedItems !== 'undefined' && !knownItemUids.has(pkt.uid)) {
+      knownItemUids.add(pkt.uid);
+      droppedItems.push({
+        uid: pkt.uid, type: 'custom:ak47', placedOnBlock: d.at(0) === 1,
+        x: d.at(1), y: d.at(2), z: d.at(3), supX: d.at(4), supY: d.at(5), supZ: d.at(6),
+        vx: d.at(7), vy: d.at(8), vz: d.at(9), rotY: d.at(10), rotX: d.at(11),
+        ammo: d.at(12), pickupDelay: 0.5, bobPhase: 0
+      });
+    }
+    else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined' && !knownVehUids.has(pkt.uid)) {
+      knownVehUids.add(pkt.uid);
+      if (typeof spawnCar1At === 'function') spawnCar1At(d.at(0), d.at(1), d.at(2), d.at(3));
+      if (vehicles.length > 0) vehicles.at(vehicles.length - 1).uid = pkt.uid;
+    }
+    else if (pkt.kind === 'house' && typeof placedHouses !== 'undefined' && !knownHouseUids.has(pkt.uid)) {
+      knownHouseUids.set(pkt.uid, Number((d.at(3) || 0).toFixed(4)) + '|' + JSON.stringify(d.at(4)));
+      placedHouses.push({ uid: pkt.uid, x: d.at(0), y: d.at(1), z: d.at(2), rotY: d.at(3), partsAlive: d.at(4).slice() });
+    }
+  }
+  else if (pkt.type === 'C21_ObjDel') {
+    if (pkt.kind === 'rot' && typeof rotatedBlocks !== 'undefined') {
+      knownRotUids.delete(pkt.uid);
+      const idx = rotatedBlocks.findIndex(x => x.uid === pkt.uid);
+      if (idx !== -1) { rotatedBlocks.splice(idx, 1); lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity }; rotMeshDirty = true; }
+    }
+    else if (pkt.kind === 'item' && typeof droppedItems !== 'undefined') {
+      knownItemUids.delete(pkt.uid);
+      const idx = droppedItems.findIndex(x => x.uid === pkt.uid);
+      if (idx !== -1) droppedItems.splice(idx, 1);
+    }
+    else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined') {
+      knownVehUids.delete(pkt.uid);
+      const idx = vehicles.findIndex(x => x.uid === pkt.uid);
+      if (idx !== -1) {
+        if (typeof seatedVehicle !== 'undefined' && seatedVehicle === vehicles.at(idx)) seatedVehicle = null;
+        vehicles.splice(idx, 1);
+      }
+    }
+    else if (pkt.kind === 'house' && typeof placedHouses !== 'undefined') {
+      knownHouseUids.delete(pkt.uid);
+      const idx = placedHouses.findIndex(x => x.uid === pkt.uid);
+      if (idx !== -1) placedHouses.splice(idx, 1);
+    }
+  }
+  else if (pkt.type === 'C22_ItemRot' && typeof droppedItems !== 'undefined') {
+    const it = droppedItems.find(x => x.uid === pkt.uid);
+    if (it) { it.rotY = pkt.rotY; it.rotX = pkt.rotX; }
+  }
+  else if (pkt.type === 'C23_HouseParts' && typeof placedHouses !== 'undefined') {
+    const h = placedHouses.find(x => x.uid === pkt.uid);
+    if (h) {
+      if (pkt.rotY !== undefined) h.rotY = pkt.rotY;
+      h.partsAlive = pkt.parts.slice();
+      knownHouseUids.set(pkt.uid, Number((h.rotY || 0).toFixed(4)) + '|' + JSON.stringify(h.partsAlive));
+    }
+  }
+  else if (pkt.type === 'C10_CarSeatState') {
+    const rp = remotePlayers.get(senderId);
+    if (rp) rp.carIdx = pkt.carIdx;
+  }
+  else if (pkt.type === 'C11_CarMoveSingle' && typeof vehicles !== 'undefined' && vehicles.at(pkt.idx)) {
+    const v = vehicles.at(pkt.idx);
+    if (v !== seatedVehicle) { v.netX = pkt.x; v.netY = pkt.y; v.netZ = pkt.z; v.rotY = pkt.rotY; v.wheelSpin = pkt.wheelSpin; }
+  }
+};
+
+const baseRenderRemote = typeof renderRemotePlayers === 'function' ? renderRemotePlayers : function(vpMatrix) {
+  if (typeof mpConnected === 'undefined' || !mpConnected || remotePlayers.size === 0) return;
+  for (const rp of remotePlayers.values()) {
+    rp.curX += (rp.x - rp.curX) * 0.35; rp.curY += (rp.y - rp.curY) * 0.35; rp.curZ += (rp.z - rp.curZ) * 0.35;
+    const sk = (typeof playerSkinsList !== 'undefined' && playerSkinsList.at(rp.skinIdx)) ? playerSkinsList.at(rp.skinIdx) : null;
+    const eye = (typeof eyeTexturesList !== 'undefined' && eyeTexturesList.at(rp.eyeIdx)) ? eyeTexturesList.at(rp.eyeIdx) : null;
+    const tex = sk ? sk.tex : playerTex, eTex = eye ? eye.tex : noseTex;
+    const modelType = sk ? sk.model : 'sphere', sc = sk ? sk.scale : new Array(1.0, 1.0, 1.0);
+    const cy = Math.cos(rp.yaw), sy = Math.sin(rp.yaw);
+    if (modelType === 'plane') {
+      const px = rp.curX - lastBuildPos.x, py = (rp.curY - EYE_HEIGHT) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
+      const mat = mulMat4(new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1), vpMatrix);
+      drawMesh(playerPlaneMesh, tex, mat); drawMesh(playerPlaneEyesMesh, eTex, mat);
+    } else {
+      const px = rp.curX - lastBuildPos.x, py = (rp.curY - EYE_HEIGHT + 0.46 * sc.at(1)) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
+      const cp = Math.cos(rp.pitch), sp = Math.sin(rp.pitch);
+      const sMat = new Array(sc.at(0),0,0,0, 0,sc.at(1),0,0, 0,0,sc.at(2),0, 0,0,0,1);
+      const rxMat = new Array(1,0,0,0, 0,cp,sp,0, 0,-sp,cp,0, 0,0,0,1);
+      const ryMat = new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1);
+      const mat = mulMat4(mulMat4(mulMat4(sMat, rxMat), ryMat), vpMatrix);
+      drawMesh(playerSphereMesh, tex, mat); drawMesh(playerNoseMesh, eTex, mat);
+    }
+  }
+};
+
+renderRemotePlayers = function(vpMatrix) {
+  if (typeof mpConnected !== 'undefined' && mpConnected && typeof vehicles !== 'undefined') {
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles.at(i);
+      if (v !== seatedVehicle && v.netX !== undefined) {
+        v.x += (v.netX - v.x) * 0.45; v.y += (v.netY - v.y) * 0.45; v.z += (v.netZ - v.z) * 0.45;
+      }
+    }
+    for (const rp of remotePlayers.values()) {
+      if (rp.carIdx !== undefined && rp.carIdx >= 0 && vehicles.at(rp.carIdx)) {
+        const v = vehicles.at(rp.carIdx);
+        rp.curX = v.x - Math.cos(v.rotY) * 0.22; rp.curZ = v.z + Math.sin(v.rotY) * 0.22; rp.curY = v.y + 1.85;
+        rp.x = rp.curX; rp.y = rp.curY; rp.z = rp.curZ;
+      }
+    }
+  }
+  baseRenderRemote(vpMatrix);
+};
+
+if (typeof renderHouses === 'function') {
+  const prevHousesExtra = renderHouses;
+  renderHouses = function(vpMatrix) {
+    prevHousesExtra(vpMatrix);
+    renderRemotePlayers(vpMatrix);
+  };
+}
