@@ -3,9 +3,33 @@ const knownItemUids = new Set();
 const knownVehUids = new Set();
 const knownHouseUids = new Map();
 
+const pendingRotBatches = new Map();
+let outboundRotOps = new Array();
+let rotSeqCounter = 1;
+
 function makeNetUid() {
   return 'u_' + Math.random().toString(36).slice(2, 9);
 }
+
+function sendRepeatPacket(pkt) {
+  broadcastPacket(pkt);
+}
+
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected) return;
+  if (outboundRotOps.length > 0) {
+    const seq = rotSeqCounter++;
+    const ops = outboundRotOps.slice();
+    outboundRotOps.length = 0;
+    pendingRotBatches.set(seq, { seq: seq, ops: ops, tries: 0 });
+    broadcastPacket({ type: 'C25_RotBatch', seq: seq, ops: ops });
+  }
+  for (const [seq, item] of pendingRotBatches) {
+    item.tries++;
+    if (item.tries > 15) { pendingRotBatches.delete(seq); continue; }
+    broadcastPacket({ type: 'C25_RotBatch', seq: seq, ops: item.ops });
+  }
+}, 130);
 
 function leaveMultiplayerRoom() {
   if (typeof mpSocket !== 'undefined' && mpSocket) {
@@ -18,10 +42,11 @@ function leaveMultiplayerRoom() {
   if (typeof remotePlayers !== 'undefined') remotePlayers.clear();
   if (typeof pendingBlockBatches !== 'undefined') pendingBlockBatches.clear();
   if (typeof outboundBlockQueue !== 'undefined') outboundBlockQueue.length = 0;
+  pendingRotBatches.clear();
+  outboundRotOps.length = 0;
   if (typeof roomBadge !== 'undefined') roomBadge.style.display = 'none';
   knownRotUids.clear(); knownItemUids.clear(); knownVehUids.clear(); knownHouseUids.clear();
 }
-
 setInterval(() => {
   const menu = document.getElementById('mainMenu');
   if (menu && menu.style.display !== 'none' && typeof mpConnected !== 'undefined' && mpConnected) {
@@ -32,7 +57,7 @@ setInterval(() => {
 if (typeof rotateItemBtn !== 'undefined' && rotateItemBtn) {
   const sendItemRot = () => {
     if (typeof mpConnected !== 'undefined' && mpConnected && typeof targetedPlacedItem !== 'undefined' && targetedPlacedItem && targetedPlacedItem.uid) {
-      broadcastPacket({
+      sendRepeatPacket({
         type: 'C22_ItemRot',
         uid: targetedPlacedItem.uid,
         rotY: Number((targetedPlacedItem.rotY || 0).toFixed(3)),
@@ -54,18 +79,17 @@ setInterval(() => {
       if (!rb.uid) {
         rb.uid = makeNetUid();
         knownRotUids.add(rb.uid);
-        broadcastPacket({ type: 'C20_ObjAdd', kind: 'rot', uid: rb.uid, data: new Array(rb.x, rb.y, rb.z, rb.id, Number((rb.rotY || 0).toFixed(4))) });
+        outboundRotOps.push(new Array(1, rb.uid, rb.x, rb.y, rb.z, rb.id, Number((rb.rotY || 0).toFixed(4))));
       }
       curUids.add(rb.uid);
     }
     for (const uid of knownRotUids) {
       if (!curUids.has(uid)) {
         knownRotUids.delete(uid);
-        broadcastPacket({ type: 'C21_ObjDel', kind: 'rot', uid: uid });
+        outboundRotOps.push(new Array(0, uid));
       }
     }
   }
-
   if (typeof droppedItems !== 'undefined') {
     const curUids = new Set();
     for (let i = 0; i < droppedItems.length; i++) {
@@ -73,7 +97,7 @@ setInterval(() => {
       if (!it.uid) {
         it.uid = makeNetUid();
         knownItemUids.add(it.uid);
-        broadcastPacket({
+        sendRepeatPacket({
           type: 'C20_ObjAdd', kind: 'item', uid: it.uid,
           data: new Array(
             it.placedOnBlock ? 1 : 0,
@@ -90,7 +114,7 @@ setInterval(() => {
     for (const uid of knownItemUids) {
       if (!curUids.has(uid)) {
         knownItemUids.delete(uid);
-        broadcastPacket({ type: 'C21_ObjDel', kind: 'item', uid: uid });
+        sendRepeatPacket({ type: 'C21_ObjDel', kind: 'item', uid: uid });
       }
     }
   }
@@ -102,14 +126,14 @@ setInterval(() => {
       if (!v.uid) {
         v.uid = makeNetUid();
         knownVehUids.add(v.uid);
-        broadcastPacket({ type: 'C20_ObjAdd', kind: 'veh', uid: v.uid, data: new Array(Number(v.x.toFixed(2)), Number(v.y.toFixed(2)), Number(v.z.toFixed(2)), Number((v.rotY || 0).toFixed(3))) });
+        sendRepeatPacket({ type: 'C20_ObjAdd', kind: 'veh', uid: v.uid, data: new Array(Number(v.x.toFixed(2)), Number(v.y.toFixed(2)), Number(v.z.toFixed(2)), Number((v.rotY || 0).toFixed(3))) });
       }
       curUids.add(v.uid);
     }
     for (const uid of knownVehUids) {
       if (!curUids.has(uid)) {
         knownVehUids.delete(uid);
-        broadcastPacket({ type: 'C21_ObjDel', kind: 'veh', uid: uid });
+        sendRepeatPacket({ type: 'C21_ObjDel', kind: 'veh', uid: uid });
       }
     }
   }
@@ -157,7 +181,6 @@ if (breakBtnEl) {
   breakBtnEl.addEventListener('touchstart', tryBreakLookedCar, { capture: true, passive: true });
   breakBtnEl.addEventListener('mousedown', tryBreakLookedCar, { capture: true });
 }
-
 setInterval(() => {
   if (typeof mpConnected === 'undefined' || !mpConnected || typeof placedHouses === 'undefined') return;
   const curUids = new Set();
@@ -168,17 +191,17 @@ setInterval(() => {
     if (!h.uid) {
       h.uid = makeNetUid();
       knownHouseUids.set(h.uid, stateStr);
-      broadcastPacket({ type: 'C20_ObjAdd', kind: 'house', uid: h.uid, data: new Array(h.x, h.y, h.z, rY, h.partsAlive.slice()) });
+      sendRepeatPacket({ type: 'C20_ObjAdd', kind: 'house', uid: h.uid, data: new Array(h.x, h.y, h.z, rY, h.partsAlive.slice()) });
     } else if (knownHouseUids.get(h.uid) !== stateStr) {
       knownHouseUids.set(h.uid, stateStr);
-      broadcastPacket({ type: 'C23_HouseParts', uid: h.uid, rotY: rY, parts: h.partsAlive.slice() });
+      sendRepeatPacket({ type: 'C23_HouseParts', uid: h.uid, rotY: rY, parts: h.partsAlive.slice() });
     }
     curUids.add(h.uid);
   }
   for (const uid of knownHouseUids.keys()) {
     if (!curUids.has(uid)) {
       knownHouseUids.delete(uid);
-      broadcastPacket({ type: 'C21_ObjDel', kind: 'house', uid: uid });
+      sendRepeatPacket({ type: 'C21_ObjDel', kind: 'house', uid: uid });
     }
   }
 }, 60);
@@ -222,10 +245,58 @@ setInterval(() => {
   for (const [id, rp] of remotePlayers) {
     if (now - rp.lastSeen > 5000) remotePlayers.delete(id);
   }
-}, 40);
+}, 85);
 const baseHandleExtra = handleIncomingPacket;
 handleIncomingPacket = function(senderId, pkt) {
   if (!pkt || !pkt.type) return;
+
+  if (pkt.type === 'S01_Welcome' && !mpIsHost && pkt.target === mpMyId) {
+    baseHandleExtra(senderId, pkt);
+    knownRotUids.clear(); knownHouseUids.clear(); knownVehUids.clear();
+    if (typeof rotatedBlocks !== 'undefined') {
+      for (let i = 0; i < rotatedBlocks.length; i++) {
+        if (!rotatedBlocks.at(i).uid) rotatedBlocks.at(i).uid = 'srv_rot_' + i;
+        knownRotUids.add(rotatedBlocks.at(i).uid);
+      }
+    }
+    if (typeof placedHouses !== 'undefined') {
+      for (let i = 0; i < placedHouses.length; i++) {
+        const h = placedHouses.at(i);
+        if (!h.uid) h.uid = 'srv_h_' + i;
+        knownHouseUids.set(h.uid, Number((h.rotY || 0).toFixed(4)) + '|' + JSON.stringify(h.partsAlive));
+      }
+    }
+    if (typeof vehicles !== 'undefined') {
+      for (let i = 0; i < vehicles.length; i++) {
+        if (!vehicles.at(i).uid) vehicles.at(i).uid = 'srv_v_' + i;
+        knownVehUids.add(vehicles.at(i).uid);
+      }
+    }
+    return;
+  }
+
+  if (pkt.type === 'C25_RotAck' && pkt.target === mpMyId) {
+    pendingRotBatches.delete(pkt.seq);
+    return;
+  }
+  if (pkt.type === 'C25_RotBatch' && Array.isArray(pkt.ops) && typeof rotatedBlocks !== 'undefined') {
+    let changed = false;
+    for (let i = 0; i < pkt.ops.length; i++) {
+      const op = pkt.ops.at(i);
+      if (op.at(0) === 1 && !knownRotUids.has(op.at(1))) {
+        knownRotUids.add(op.at(1));
+        rotatedBlocks.push({ uid: op.at(1), x: op.at(2), y: op.at(3), z: op.at(4), id: op.at(5), rotY: op.at(6) });
+        changed = true;
+      } else if (op.at(0) === 0) {
+        knownRotUids.delete(op.at(1));
+        const idx = rotatedBlocks.findIndex(x => x.uid === op.at(1));
+        if (idx !== -1) { rotatedBlocks.splice(idx, 1); changed = true; }
+      }
+    }
+    if (changed) { lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity }; rotMeshDirty = true; }
+    broadcastPacket({ type: 'C25_RotAck', target: senderId, seq: pkt.seq });
+    return;
+  }
 
   if (pkt.type === 'S14_VehListSync') return;
 

@@ -29,12 +29,12 @@ function openRoomChannel(code, asHost, statusEl, modalEl) {
 
   if (statusEl) statusEl.innerText = 'Подключение к комнате ' + mpRoomCode + '...';
 
-  const wsUrl = 'wss://' + 'broker.emqx.io' + ':8084/mqtt';
+  const wsUrl = 'wss://broker.emqx.io:8084/mqtt';
   mpSocket = new WebSocket(wsUrl, 'mqtt');
   mpSocket.binaryType = 'arraybuffer';
   const topic = 'pozzicube/v1/room/' + mpRoomCode;
-
   function mqttSendConnect() {
+    if (!mpSocket || mpSocket.readyState !== WebSocket.OPEN) return;
     const cid = 'pz_' + mpMyId;
     const payload = new Uint8Array(14 + cid.length);
     payload[0] = 0x10; payload[1] = 12 + cid.length;
@@ -46,6 +46,7 @@ function openRoomChannel(code, asHost, statusEl, modalEl) {
   }
 
   function mqttSubscribe() {
+    if (!mpSocket || mpSocket.readyState !== WebSocket.OPEN) return;
     const tBytes = new TextEncoder().encode(topic);
     const pkt = new Uint8Array(7 + tBytes.length);
     pkt[0] = 0x82; pkt[1] = 5 + tBytes.length;
@@ -57,6 +58,7 @@ function openRoomChannel(code, asHost, statusEl, modalEl) {
   mpSocket.onopen = () => {
     mqttSendConnect();
     setTimeout(() => {
+      if (!mpSocket || mpSocket.readyState !== WebSocket.OPEN) return;
       mqttSubscribe();
       mpConnected = true;
       roomBadge.innerText = (mpIsHost ? 'Сервер: ' : 'Комната: ') + mpRoomCode;
@@ -77,7 +79,6 @@ function openRoomChannel(code, asHost, statusEl, modalEl) {
       }
     }, 200);
   };
-
   mpSocket.onmessage = ev => {
     const buf = new Uint8Array(ev.data);
     let cursor = 0;
@@ -107,6 +108,7 @@ function openRoomChannel(code, asHost, statusEl, modalEl) {
   mpSocket.onerror = () => { if (statusEl) statusEl.innerText = 'Ошибка сети! Проверьте интернет.'; };
   mpSocket.onclose = () => { mpConnected = false; remotePlayers.clear(); roomBadge.style.display = 'none'; };
 }
+
 function broadcastPacket(obj) {
   if (!mpConnected || !mpSocket || mpSocket.readyState !== WebSocket.OPEN) return;
   obj.sender = mpMyId;
@@ -134,7 +136,6 @@ function broadcastPacket(obj) {
   pkt.set(mBytes, pos);
   mpSocket.send(pkt);
 }
-
 function checkHostSecurity(senderId) {
   if (!mpIsHost) return true;
   if (mpPermBanSet.has(senderId)) {
@@ -174,14 +175,14 @@ function applyWelcomeWorld(pkt) {
     placedHouses.length = 0;
     for (let i = 0; i < pkt.houses.length; i++) {
       const h = pkt.houses.at(i);
-      placedHouses.push({ x: h.x, y: h.y, z: h.z, rotY: h.rotY || 0, partsAlive: h.partsAlive.slice() });
+      placedHouses.push({ uid: h.uid || ('srv_h_' + i), x: h.x, y: h.y, z: h.z, rotY: h.rotY || 0, partsAlive: h.partsAlive.slice() });
     }
   }
   if (Array.isArray(pkt.rotBlocks) && typeof rotatedBlocks !== 'undefined') {
     rotatedBlocks.length = 0;
     for (let i = 0; i < pkt.rotBlocks.length; i++) {
       const rb = pkt.rotBlocks.at(i);
-      rotatedBlocks.push({ x: rb.at(0), y: rb.at(1), z: rb.at(2), id: rb.at(3), rotY: rb.at(4) });
+      rotatedBlocks.push({ uid: rb.at(5) || ('srv_r_' + i), x: rb.at(0), y: rb.at(1), z: rb.at(2), id: rb.at(3), rotY: rb.at(4) });
     }
     lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity };
     rotMeshDirty = true;
@@ -199,6 +200,7 @@ function applyWelcomeWorld(pkt) {
     for (let i = 0; i < pkt.vehs.length; i++) {
       const v = pkt.vehs.at(i);
       if (typeof spawnCar1At === 'function') spawnCar1At(v.at(0), v.at(1), v.at(2), v.at(3));
+      if (vehicles.length > 0) vehicles.at(vehicles.length - 1).uid = v.at(4) || ('srv_v_' + i);
     }
     window._mpSuppressObj = false;
   }
@@ -218,6 +220,7 @@ function applyWelcomeWorld(pkt) {
   lastBuildPos = { x: Infinity, y: Infinity, z: Infinity };
   needRebuild = true;
 }
+
 function handleIncomingPacket(senderId, pkt) {
   if (!pkt || !pkt.type) return;
 
@@ -233,7 +236,6 @@ function handleIncomingPacket(senderId, pkt) {
     if (typeof isMenuOpen !== 'undefined') isMenuOpen = true;
     return;
   }
-
   if (mpIsHost && !checkHostSecurity(senderId)) return;
 
   if (pkt.type === 'C00_RequestWorld' && mpIsHost) {
@@ -243,7 +245,8 @@ function handleIncomingPacket(senderId, pkt) {
     if (typeof placedHouses !== 'undefined') {
       for (let i = 0; i < placedHouses.length; i++) {
         const h = placedHouses.at(i);
-        housesArr.push({ x: h.x, y: h.y, z: h.z, rotY: h.rotY || 0, partsAlive: h.partsAlive.slice() });
+        if (!h.uid) h.uid = 'srv_h_' + i;
+        housesArr.push({ uid: h.uid, x: h.x, y: h.y, z: h.z, rotY: h.rotY || 0, partsAlive: h.partsAlive.slice() });
       }
     }
     const mobsArr = new Array();
@@ -257,7 +260,8 @@ function handleIncomingPacket(senderId, pkt) {
     if (typeof rotatedBlocks !== 'undefined') {
       for (let i = 0; i < rotatedBlocks.length; i++) {
         const rb = rotatedBlocks.at(i);
-        rotArr.push(new Array(rb.x, rb.y, rb.z, rb.id, Number((rb.rotY || 0).toFixed(4))));
+        if (!rb.uid) rb.uid = 'srv_r_' + i;
+        rotArr.push(new Array(rb.x, rb.y, rb.z, rb.id, Number((rb.rotY || 0).toFixed(4)), rb.uid));
       }
     }
     const wpnArr = new Array();
@@ -271,7 +275,8 @@ function handleIncomingPacket(senderId, pkt) {
     if (typeof vehicles !== 'undefined') {
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles.at(i);
-        vehArr.push(new Array(v.x, v.y, v.z, Number((v.rotY || 0).toFixed(4))));
+        if (!v.uid) v.uid = 'srv_v_' + i;
+        vehArr.push(new Array(v.x, v.y, v.z, Number((v.rotY || 0).toFixed(4)), v.uid));
       }
     }
     broadcastPacket({
@@ -330,39 +335,6 @@ function handleIncomingPacket(senderId, pkt) {
     if (pkt.mobType === 'custom:pozzimobe' && typeof spawnPozzimobe === 'function') spawnPozzimobe(pkt.x, pkt.y, pkt.z);
     else spawnAmbatukam(pkt.x, pkt.y, pkt.z);
     window._mpSuppressSpawn = false;
-  }
-  else if (pkt.type === 'C06_PlaceHouse') {
-    window._mpSuppressObj = true;
-    if (typeof placeHouseAt === 'function') placeHouseAt(pkt.x, pkt.y, pkt.z, pkt.rotY);
-    window._mpSuppressObj = false;
-  }
-  else if (pkt.type === 'C07_PlaceRot') {
-    window._mpSuppressObj = true;
-    if (typeof placeRotatedBlock === 'function') placeRotatedBlock(pkt.x, pkt.y, pkt.z, pkt.id, pkt.deg);
-    window._mpSuppressObj = false;
-  }
-  else if (pkt.type === 'C08_SpawnCar') {
-    window._mpSuppressObj = true;
-    if (typeof spawnCar1At === 'function') spawnCar1At(pkt.x, pkt.y, pkt.z, pkt.rotY);
-    window._mpSuppressObj = false;
-  }
-  else if (pkt.type === 'C09_DriveCar' && mpIsHost && typeof vehicles !== 'undefined' && vehicles.at(pkt.idx)) {
-    const v = vehicles.at(pkt.idx), d = pkt.data;
-    v.x = d.at(0); v.y = d.at(1); v.z = d.at(2); v.rotY = d.at(3); v.wheelSpin = d.at(4);
-  }
-  else if (pkt.type === 'S10_VehiclesSync' && !mpIsHost && Array.isArray(pkt.vehs) && typeof vehicles !== 'undefined') {
-    while (vehicles.length > pkt.vehs.length) vehicles.pop();
-    for (let i = 0; i < pkt.vehs.length; i++) {
-      const d = pkt.vehs.at(i);
-      if (!vehicles.at(i) && typeof spawnCar1At === 'function') {
-        window._mpSuppressObj = true; spawnCar1At(d.at(0), d.at(1), d.at(2), d.at(3)); window._mpSuppressObj = false;
-      }
-      const v = vehicles.at(i);
-      if (v && v !== seatedVehicle) {
-        v.x += (d.at(0) - v.x) * 0.4; v.y += (d.at(1) - v.y) * 0.4; v.z += (d.at(2) - v.z) * 0.4;
-        v.rotY = d.at(3); v.wheelSpin = d.at(4);
-      }
-    }
   }
 }
 (function initMultiplayerUI() {
@@ -433,7 +405,6 @@ function handleIncomingPacket(senderId, pkt) {
   mpBtn.addEventListener('touchstart', openMp, { passive: false });
   mpBtn.addEventListener('mousedown', openMp);
 })();
-
 function findPlayerIdByQuery(query) {
   const q = query.trim().toLowerCase();
   for (const [id, rp] of remotePlayers) {
@@ -469,6 +440,7 @@ window.runHostAdminCommand = function(rawCmd) {
   }
   return false;
 };
+
 const pendingBlockBatches = new Map();
 let outboundBlockQueue = new Array();
 let batchSeqCounter = 1;
@@ -484,30 +456,6 @@ if (typeof setSkyRGB === 'function') {
   setSkyRGB = function(r, g, b, isCustom) {
     mpPrevSky(r, g, b, isCustom);
     if (isCustom && mpIsHost) broadcastPacket({ type: 'C04_SkyChange', rgb: worldSkyRGB.slice() });
-  };
-}
-
-if (typeof placeHouseAt === 'function') {
-  const mpPrevPlaceHouse = placeHouseAt;
-  placeHouseAt = function(x, y, z, rotY) {
-    mpPrevPlaceHouse(x, y, z, rotY);
-    if (mpConnected && !window._mpSuppressObj) broadcastPacket({ type: 'C06_PlaceHouse', x: x, y: y, z: z, rotY: rotY || 0 });
-  };
-}
-
-if (typeof placeRotatedBlock === 'function') {
-  const mpPrevPlaceRot = placeRotatedBlock;
-  placeRotatedBlock = function(x, y, z, id, deg) {
-    mpPrevPlaceRot(x, y, z, id, deg);
-    if (mpConnected && !window._mpSuppressObj) broadcastPacket({ type: 'C07_PlaceRot', x: x, y: y, z: z, id: id, deg: deg });
-  };
-}
-
-if (typeof spawnCar1At === 'function') {
-  const mpPrevSpawnCar = spawnCar1At;
-  spawnCar1At = function(x, y, z, rotY) {
-    mpPrevSpawnCar(x, y, z, rotY);
-    if (mpConnected && !window._mpSuppressObj) broadcastPacket({ type: 'C08_SpawnCar', x: x, y: y, z: z, rotY: rotY || 0 });
   };
 }
 
@@ -544,10 +492,10 @@ setInterval(() => {
   }
   for (const [seq, item] of pendingBlockBatches) {
     item.tries++;
-    if (item.tries > 12) { pendingBlockBatches.delete(seq); continue; }
+    if (item.tries > 25) { pendingBlockBatches.delete(seq); continue; }
     broadcastPacket({ type: 'C02_BlockBatch', seq: seq, blocks: item.blocks });
   }
-}, 45);
+}, 120);
 
 setInterval(() => {
   if (!mpConnected || !mpIsHost || typeof entities === 'undefined') return;
@@ -559,4 +507,3 @@ setInterval(() => {
   }
   broadcastPacket({ type: 'S09_EntitiesSync', mobs: list });
 }, 90);
-
