@@ -281,37 +281,44 @@ function updateAndRenderVehicles(vpMatrix) {
     const v = vehicles.at(i);
     if (v.y < -20.0) { v.y = 35.0; v.velY = 0; }
 
-    if (v === seatedVehicle) {
-      const throttle = -joyVec.y, steer = joyVec.x;
-      if (Math.abs(throttle) > 0.05) {
-        v.speed = Math.max(-MAX_CAR_SPEED * 0.45, Math.min(MAX_CAR_SPEED, v.speed + throttle * 11.0 * dt));
-      } else {
-        v.speed *= Math.pow(0.25, dt);
-      }
-      if (Math.abs(v.speed) > 0.2) {
-        const dirSign = v.speed >= 0 ? 1 : -1;
-        v.rotY -= steer * 2.1 * dt * dirSign;
-      }
-      const moveStep = v.speed * dt;
-      const nx = v.x - Math.sin(v.rotY) * moveStep;
-      const nz = v.z - Math.cos(v.rotY) * moveStep;
-      if (!checkVehicleWorldCollision(v, nx, v.y, nz)) {
-        v.x = nx; v.z = nz;
-      } else if (!checkVehicleWorldCollision(v, nx, v.y + 1.05, nz)) {
-        v.x = nx; v.z = nz; v.y += 1.02;
-      } else {
-        v.speed = 0;
-      }
-      v.wheelSpin += (v.speed / Math.max(0.1, car1WheelRadius)) * dt;
+      if (v === seatedVehicle) {
+      const seatIndex = v.passengers.indexOf('local_player');
+      const isDriver = (seatIndex === 0);
 
-      playerPos.x = v.x - Math.cos(v.rotY) * 0.22;
-      playerPos.z = v.z + Math.sin(v.rotY) * 0.22;
+      if (isDriver) {
+        const throttle = -joyVec.y, steer = joyVec.x;
+        if (Math.abs(throttle) > 0.05) {
+          v.speed = Math.max(-MAX_CAR_SPEED * 0.45, Math.min(MAX_CAR_SPEED, v.speed + throttle * 11.0 * dt));
+        } else {
+          v.speed *= Math.pow(0.25, dt);
+        }
+        if (Math.abs(v.speed) > 0.2) {
+          const dirSign = v.speed >= 0 ? 1 : -1;
+          v.rotY -= steer * 2.1 * dt * dirSign;
+        }
+        const moveStep = v.speed * dt;
+        const nx = v.x - Math.sin(v.rotY) * moveStep;
+        const nz = v.z - Math.cos(v.rotY) * moveStep;
+        if (!checkVehicleWorldCollision(v, nx, v.y, nz)) {
+          v.x = nx; v.z = nz;
+        } else if (!checkVehicleWorldCollision(v, nx, v.y + 1.05, nz)) {
+          v.x = nx; v.z = nz; v.y += 1.02;
+        } else {
+          v.speed = 0;
+        }
+        v.wheelSpin += (v.speed / Math.max(0.1, car1WheelRadius)) * dt;
+      }
+
+      const sideOff = (seatIndex % 2 === 0) ? -0.26 : 0.26;
+      const backOff = Math.floor(seatIndex / 2) * 0.45 - 0.15;
+      const cy = Math.cos(v.rotY), sy = Math.sin(v.rotY);
+      playerPos.x = v.x + sideOff * cy - backOff * sy;
+      playerPos.z = v.z - sideOff * sy - backOff * cy;
       playerPos.y = v.y + 2.0;
       velY = 0;
     } else {
       v.speed *= Math.pow(0.1, dt);
     }
-
     v.velY -= 24.0 * dt;
     const dy = v.velY * dt;
     if (!checkVehicleWorldCollision(v, v.x, v.y + dy, v.z)) {

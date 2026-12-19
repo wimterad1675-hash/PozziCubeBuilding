@@ -206,23 +206,27 @@ setInterval(() => {
   }
 }, 60);
 
-let lastSentCarIdx = -1;
+let lastSentCarUid = '';
+let lastSentCarSeat = -1;
 setInterval(() => {
   if (typeof mpConnected === 'undefined' || !mpConnected || typeof vehicles === 'undefined') return;
-  const curCarIdx = (typeof seatedVehicle !== 'undefined' && seatedVehicle) ? vehicles.indexOf(seatedVehicle) : -1;
-  if (curCarIdx !== lastSentCarIdx) {
-    lastSentCarIdx = curCarIdx;
-    broadcastPacket({ type: 'C10_CarSeatState', carIdx: curCarIdx });
+  const sv = (typeof seatedVehicle !== 'undefined' && seatedVehicle) ? seatedVehicle : null;
+  const curUid = sv && sv.uid ? sv.uid : '';
+  const seatIdx = sv ? sv.passengers.indexOf('local_player') : -1;
+
+  if (curUid !== lastSentCarUid || seatIdx !== lastSentCarSeat) {
+    lastSentCarUid = curUid;
+    lastSentCarSeat = seatIdx;
+    broadcastPacket({ type: 'C10_CarSeatState', carUid: curUid, seat: seatIdx });
   }
-  if (curCarIdx !== -1 && vehicles.at(curCarIdx)) {
-    const v = vehicles.at(curCarIdx);
+  if (sv && curUid && seatIdx === 0) {
     broadcastPacket({
-      type: 'C11_CarMoveSingle', idx: curCarIdx,
-      x: Number(v.x.toFixed(2)), y: Number(v.y.toFixed(2)), z: Number(v.z.toFixed(2)),
-      rotY: Number((v.rotY || 0).toFixed(3)), wheelSpin: Number((v.wheelSpin || 0).toFixed(2))
+      type: 'C11_CarMoveSingle', uid: curUid,
+      x: Number(sv.x.toFixed(2)), y: Number(sv.y.toFixed(2)), z: Number(sv.z.toFixed(2)),
+      rotY: Number((sv.rotY || 0).toFixed(3)), wheelSpin: Number((sv.wheelSpin || 0).toFixed(2))
     });
   }
-}, 40);
+}, 45);
 
 let lastSentPosStr = '';
 setInterval(() => {
@@ -383,16 +387,25 @@ handleIncomingPacket = function(senderId, pkt) {
       knownHouseUids.set(pkt.uid, Number((h.rotY || 0).toFixed(4)) + '|' + JSON.stringify(h.partsAlive));
     }
   }
-  else if (pkt.type === 'C10_CarSeatState') {
+    else if (pkt.type === 'C10_CarSeatState') {
     const rp = remotePlayers.get(senderId);
-    if (rp) rp.carIdx = pkt.carIdx;
+    if (rp) { rp.carUid = pkt.carUid; rp.carSeat = pkt.seat; }
+    if (typeof vehicles !== 'undefined') {
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles.at(i);
+        const idx = v.passengers.indexOf(senderId);
+        if (v.uid === pkt.carUid && idx === -1) v.passengers.push(senderId);
+        else if (v.uid !== pkt.carUid && idx !== -1) v.passengers.splice(idx, 1);
+      }
+    }
   }
-  else if (pkt.type === 'C11_CarMoveSingle' && typeof vehicles !== 'undefined' && vehicles.at(pkt.idx)) {
-    const v = vehicles.at(pkt.idx);
-    if (v !== seatedVehicle) { v.netX = pkt.x; v.netY = pkt.y; v.netZ = pkt.z; v.rotY = pkt.rotY; v.wheelSpin = pkt.wheelSpin; }
+  else if (pkt.type === 'C11_CarMoveSingle' && typeof vehicles !== 'undefined') {
+    const v = vehicles.find(x => x.uid === pkt.uid);
+    if (v && (v !== seatedVehicle || v.passengers.indexOf('local_player') !== 0)) {
+      v.netX = pkt.x; v.netY = pkt.y; v.netZ = pkt.z; v.rotY = pkt.rotY; v.wheelSpin = pkt.wheelSpin;
+    }
   }
 };
-
 const baseRenderRemote = typeof renderRemotePlayers === 'function' ? renderRemotePlayers : function(vpMatrix) {
   if (typeof mpConnected === 'undefined' || !mpConnected || remotePlayers.size === 0) return;
   for (const rp of remotePlayers.values()) {
@@ -422,15 +435,24 @@ renderRemotePlayers = function(vpMatrix) {
   if (typeof mpConnected !== 'undefined' && mpConnected && typeof vehicles !== 'undefined') {
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles.at(i);
-      if (v !== seatedVehicle && v.netX !== undefined) {
+      const iAmDriver = (v === seatedVehicle && v.passengers.indexOf('local_player') === 0);
+      if (!iAmDriver && v.netX !== undefined) {
         v.x += (v.netX - v.x) * 0.45; v.y += (v.netY - v.y) * 0.45; v.z += (v.netZ - v.z) * 0.45;
       }
     }
     for (const rp of remotePlayers.values()) {
-      if (rp.carIdx !== undefined && rp.carIdx >= 0 && vehicles.at(rp.carIdx)) {
-        const v = vehicles.at(rp.carIdx);
-        rp.curX = v.x - Math.cos(v.rotY) * 0.22; rp.curZ = v.z + Math.sin(v.rotY) * 0.22; rp.curY = v.y + 1.85;
-        rp.x = rp.curX; rp.y = rp.curY; rp.z = rp.curZ;
+      if (rp.carUid) {
+        const v = vehicles.find(x => x.uid === rp.carUid);
+        if (v) {
+          const s = rp.carSeat || 0;
+          const sideOff = (s % 2 === 0) ? -0.26 : 0.26;
+          const backOff = Math.floor(s / 2) * 0.45 - 0.15;
+          const cy = Math.cos(v.rotY), sy = Math.sin(v.rotY);
+          rp.curX = v.x + sideOff * cy - backOff * sy;
+          rp.curZ = v.z - sideOff * sy - backOff * cy;
+          rp.curY = v.y + 1.85;
+          rp.x = rp.curX; rp.y = rp.curY; rp.z = rp.curZ;
+        }
       }
     }
   }
