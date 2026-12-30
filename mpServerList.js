@@ -1,4 +1,4 @@
-const GAME_VERSION = '2.0 pre-alpha pc-191813';
+const GAME_VERSION = '2.0 Alpha (build 1)';
 
 const LOBBY_TOPIC = 'pozzicube/v1/lobby';
 let lobbySocket = null;

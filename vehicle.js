@@ -283,7 +283,7 @@ function updateAndRenderVehicles(vpMatrix) {
 
       if (v === seatedVehicle) {
       const seatIndex = v.passengers.indexOf('local_player');
-      const isDriver = (seatIndex === 0);
+        const isDriver = (seatIndex === 0 && (!v._remoteDrivingUntil || Date.now() > v._remoteDrivingUntil));
 
       if (isDriver) {
         const throttle = -joyVec.y, steer = joyVec.x;

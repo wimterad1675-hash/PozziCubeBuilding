@@ -1,18 +1,29 @@
 const eyeTexturesList = [
   { file: 'original.png', tex: noseTex },
   { file: 'schast.png',   tex: loadTexture('schast.png') },
-  { file: 'neutral.png',  tex: loadTexture('neutral.png') }
+  { file: 'neutral.png',  tex: loadTexture('neutral.png') }, // <-- ВОТ ЭТА ЗАПЯТАЯ
+  { file: 'glad.png',     tex: loadTexture('glad.png') },
+  { file: 'angry.png',    tex: loadTexture('angry.png') },
+  { file: '1a.png',        tex: loadTexture('1a.png') },
+  { file: '2a.png',        tex: loadTexture('2a.png') }
 ];
 
 const playerSkinsList = [
   { name: 'Поззи',         file: 'pozzi2.png',      model: 'sphere', scale: [1.0, 1.0, 1.0],               tex: playerTex },
-  { name: 'Рейхугольник',  file: 'Reichtangle.png', model: 'plane',  scale: [1.0, 1.0, 1.0],               tex: loadTexture('Reichtangle.png') },
+  { name: 'Рейхугольник',  file: 'Reichtangle.png', model: 'plane',  scale: [1.25, 1.25, 1.0],             tex: loadTexture('Reichtangle.png') },
   { name: 'піпідастр',     file: 'pipidastr.png',   model: 'sphere', scale: [1.0, 1.0, 1.0],               tex: loadTexture('pipidastr.png') },
   { name: 'Кобяков',       file: 'kobyakov.png',    model: 'sphere', scale: [1.0, 1.0, 1.0],               tex: loadTexture('kobyakov.png') },
   { name: 'эщкерія',       file: 'eshkeria.png',    model: 'sphere', scale: [1.2, 1.12 / 0.92, 1.2],       tex: loadTexture('eshkeria.png') },
   { name: 'Польша',        file: 'poland.png',      model: 'sphere', scale: [0.8, 0.75 / 0.92, 0.8],       tex: loadTexture('poland.png') },
   { name: 'Россия',        file: 'RussiaF.png',     model: 'sphere', scale: [1.8, 1.75 / 0.92, 1.8],       tex: loadTexture('RussiaF.png') },
-  { name: 'поззіугольник', file: 'PozziPrime.png',  model: 'plane',  scale: [1.0, 1.0, 1.0],               tex: loadTexture('PozziPrime.png') }
+  { name: 'поззіугольник', file: 'PozziPrime.png', model: 'plane', scale: [1.25, 1.25, 1.0], tex: loadTexture('PozziPrime.png') }, // <-- ВОТ ЭТА ЗАПЯТАЯ
+  {
+    name: 'афганістан 1',
+    file: 'afghanistanR.png',
+    model: 'sphere',
+    scale: [1.2, 1.1, 1.2],
+    tex: loadTexture('afghanistanR.png')
+  }
 ];
 
 let currentEyeIndex = Number(localStorage.getItem('pozzi_eye_index') || 0);
@@ -107,16 +118,16 @@ inGameSkinsBtn.addEventListener('mousedown', toggleSkinModal);
     if (activeGrid) activeGrid.style.display = 'grid';
   }
 
-  function fillBlockRange(grid, startIdx, endIdx) {
+    function fillBlockRange(grid, startIdx, endIdx) {
     grid.innerHTML = '';
     for (let i = startIdx; i < endIdx && i < blockTypes.length; i++) {
       const bt = blockTypes[i], slot = document.createElement('div');
       slot.className = 'inv-slot' + (buildModeCategory === 'cubes' && currentBlockIndex === i ? ' selected' : '');
       slot.style.backgroundImage = `url('${bt.file}')`;
-      slot.innerText = bt.id;
+      slot.innerText = bt.name || bt.id;
       slot.onclick = () => {
         buildModeCategory = 'cubes'; currentBlockIndex = i;
-        updateSelectorCube(bt.preview || `url('${bt.file}')`, bt.id);
+        updateSelectorCube(bt.preview || `url('${bt.file}')`, bt.name || bt.id);
         if (typeof updateWeaponUI === 'function') updateWeaponUI();
         quickInvModal.style.display = 'none';
       };
@@ -125,8 +136,8 @@ inGameSkinsBtn.addEventListener('mousedown', toggleSkinModal);
   }
 
   populateQuickInventory = function() {
-    fillBlockRange(gC1, 0, 16);   // Вкладка "Кубы 1": 16 блоков (1..16)
-    fillBlockRange(gC2, 16, 31);  // Вкладка "Кубы 2": 15 блоков (17..31)
+    fillBlockRange(gC1, 0, 16);   // вкладка кубы 1
+    fillBlockRange(gC2, 16, 32);  // вкладка кубы 2
     if (gH) {
       gH.innerHTML = '';
       const hSlot = document.createElement('div');
@@ -141,18 +152,116 @@ inGameSkinsBtn.addEventListener('mousedown', toggleSkinModal);
   };
 
   tC1.onclick = () => { fillBlockRange(gC1, 0, 16); showInvTab(tC1, gC1); };
-  tC2.onclick = () => { fillBlockRange(gC2, 16, 31); showInvTab(tC2, gC2); };
-  if (tH) tH.onclick = () => showInvTab(tH, gH);
-  if (tW) tW.onclick = () => {
+  tC2.onclick = () => { fillBlockRange(gC2, 16, 32); showInvTab(tC2, gC2); };
+    if (tW) tW.onclick = () => {
     showInvTab(tW, gW);
     if (gW) {
       gW.innerHTML = '';
       const wSlot = document.createElement('div');
-      wSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' ? ' selected' : '');
+      wSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' && (typeof activeToolMode === 'undefined' || activeToolMode === 'ak47') ? ' selected' : '');
       wSlot.style.backgroundImage = `url('ak47.png')`; wSlot.style.backgroundSize = 'contain'; wSlot.style.backgroundRepeat = 'no-repeat'; wSlot.style.backgroundPosition = 'center'; wSlot.innerText = 'АК-47';
-      wSlot.onclick = () => { buildModeCategory = 'weapons'; updateSelectorCube(`url('ak47.png')`, 'АК-47'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
+      wSlot.onclick = () => { if (typeof activeToolMode !== 'undefined') activeToolMode = 'ak47'; buildModeCategory = 'weapons'; updateSelectorCube(`url('ak47.png')`, 'АК-47'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
       gW.appendChild(wSlot);
+      const rSlot = document.createElement('div');
+      rSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' && typeof activeToolMode !== 'undefined' && activeToolMode === 'rpg7' ? ' selected' : '');
+      rSlot.style.backgroundImage = `url('rpg7.png')`; rSlot.style.backgroundSize = 'contain'; rSlot.style.backgroundRepeat = 'no-repeat'; rSlot.style.backgroundPosition = 'center'; rSlot.innerText = 'РПГ-7';
+      rSlot.onclick = () => { if (typeof activeToolMode !== 'undefined') activeToolMode = 'rpg7'; buildModeCategory = 'weapons'; updateSelectorCube(`url('rpg7.png')`, 'РПГ-7'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
+      gW.appendChild(rSlot);
+      const aSlot = document.createElement('div');
+      aSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' && typeof activeToolMode !== 'undefined' && activeToolMode === 'awp' ? ' selected' : '');
+      aSlot.style.backgroundImage = `url('awp.png')`; aSlot.style.backgroundSize = 'contain'; aSlot.style.backgroundRepeat = 'no-repeat'; aSlot.style.backgroundPosition = 'center'; aSlot.innerText = 'АВП';
+      aSlot.onclick = () => { if (typeof activeToolMode !== 'undefined') activeToolMode = 'awp'; buildModeCategory = 'weapons'; updateSelectorCube(`url('awp.png')`, 'АВП'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
+      gW.appendChild(aSlot);
+      const uSlot = document.createElement('div');
+      uSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' && typeof activeToolMode !== 'undefined' && activeToolMode === 'aks74u' ? ' selected' : '');
+      uSlot.style.backgroundImage = `url('aks74u.png')`; uSlot.style.backgroundSize = 'contain'; uSlot.style.backgroundRepeat = 'no-repeat'; uSlot.style.backgroundPosition = 'center'; uSlot.innerText = 'АКС-74У';
+      uSlot.onclick = () => { if (typeof activeToolMode !== 'undefined') activeToolMode = 'aks74u'; buildModeCategory = 'weapons'; updateSelectorCube(`url('aks74u.png')`, 'АКС-74У'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
+      gW.appendChild(uSlot);
+
+      const mSlot = document.createElement('div');
+      mSlot.className = 'inv-slot' + (buildModeCategory === 'weapons' && typeof activeToolMode !== 'undefined' && activeToolMode === 'muha' ? ' selected' : '');
+      mSlot.style.backgroundImage = `url('muhoartel.png')`; mSlot.style.backgroundSize = 'contain'; mSlot.style.backgroundRepeat = 'no-repeat'; mSlot.style.backgroundPosition = 'center'; mSlot.innerText = 'Муховая арт.';
+      mSlot.onclick = () => { if (typeof activeToolMode !== 'undefined') activeToolMode = 'muha'; buildModeCategory = 'weapons'; updateSelectorCube(`url('muhoartel.png')`, 'Муховая арт.'); quickInvModal.style.display = 'none'; updateWeaponUI(); };
+      gW.appendChild(mSlot);
     }
   };
 })();
+const invertedEyesCache = {};
 
+function getEyeTextureForSkin(skinObj, eyeIdx) {
+  const safeEyeIdx = (eyeIdx >= 0 && eyeIdx < eyeTexturesList.length) ? eyeIdx : 0;
+  const eyeItem = eyeTexturesList[safeEyeIdx] || eyeTexturesList[0];
+  if (!eyeItem) return noseTex;
+
+  const isReichtangle = skinObj && (skinObj.name === 'Рейхугольник' || skinObj.file === 'Reichtangle.png');
+  const needInvert = isReichtangle && (eyeItem.file === 'glad.png' || eyeItem.file === '1a.png');
+  if (!needInvert) return eyeItem.tex;
+
+  if (invertedEyesCache[eyeItem.file]) return invertedEyesCache[eyeItem.file];
+
+  const invTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, invTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    const cvs = document.createElement('canvas');
+    cvs.width = img.width || 64;
+    cvs.height = img.height || 64;
+    const ctx = cvs.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const imgData = ctx.getImageData(0, 0, cvs.width, cvs.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] > 0) {
+        d[i] = 255 - d[i];
+        d[i + 1] = 255 - d[i + 1];
+        d[i + 2] = 255 - d[i + 2];
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    gl.bindTexture(gl.TEXTURE_2D, invTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  };
+  img.src = eyeItem.file;
+
+  invertedEyesCache[eyeItem.file] = invTex;
+  return invTex;
+}
+(function hookReichtangleEyesInvert() {
+  if (typeof drawMesh !== 'function') return;
+  const origDrawMesh = drawMesh;
+  let lastWasReichtangle = false;
+
+  drawMesh = function(buf, tex, vpMatrix) {
+    const reichSkin = Array.isArray(playerSkinsList)
+      ? playerSkinsList.find(s => s && (s.name === 'Рейхугольник' || s.file === 'Reichtangle.png'))
+      : null;
+
+    if (reichSkin && tex === reichSkin.tex) {
+      lastWasReichtangle = true;
+    } else if (
+      lastWasReichtangle &&
+      typeof playerNoseMesh !== 'undefined' &&
+      typeof playerPlaneEyesMesh !== 'undefined' &&
+      (buf === playerNoseMesh || buf === playerPlaneEyesMesh)
+    ) {
+      const eyeIdx = Array.isArray(eyeTexturesList) ? eyeTexturesList.findIndex(e => e && e.tex === tex) : -1;
+      if (eyeIdx !== -1 && typeof getEyeTextureForSkin === 'function') {
+        tex = getEyeTextureForSkin(reichSkin, eyeIdx);
+      }
+      lastWasReichtangle = false;
+    } else {
+      lastWasReichtangle = false;
+    }
+
+    return origDrawMesh(buf, tex, vpMatrix);
+  };
+})();

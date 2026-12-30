@@ -12,6 +12,10 @@ function isItemWallOrFloor(x, y, z) {
 
 function dropCurrentItem() {
   if (typeof buildModeCategory === 'undefined' || buildModeCategory !== 'weapons') return;
+  const mode = typeof window.activeToolMode !== 'undefined' ? window.activeToolMode : 'ak47';
+  const itemType = mode === 'muha' ? 'custom:muha' : (mode === 'aks74u' ? 'custom:aks74u' : (mode === 'awp' ? 'custom:awp' : (mode === 'rpg7' ? 'custom:rpg7' : 'custom:ak47')));
+  const itemAmmo = mode === 'muha' ? (typeof muhaAmmo !== 'undefined' ? muhaAmmo : 35) : (mode === 'aks74u' ? (typeof aksAmmo !== 'undefined' ? aksAmmo : 30) : (mode === 'awp' ? (typeof awpAmmo !== 'undefined' ? awpAmmo : 5) : (mode === 'rpg7' ? (typeof rpgAmmo !== 'undefined' ? rpgAmmo : 1) : (typeof akAmmo !== 'undefined' ? akAmmo : 30))));
+
   const dirX = -Math.sin(yaw) * Math.cos(pitch), dirY = Math.sin(pitch), dirZ = -Math.cos(yaw) * Math.cos(pitch);
   let surfaceHit = null;
   for (let d = 0.3; d <= 4.5; d += 0.1) {
@@ -22,30 +26,48 @@ function dropCurrentItem() {
     }
   }
   if (surfaceHit) {
-    droppedItems.push({ type: 'custom:ak47', placedOnBlock: true, x: surfaceHit.x, y: surfaceHit.y, z: surfaceHit.z, supX: surfaceHit.supX, supY: surfaceHit.supY, supZ: surfaceHit.supZ, vx: 0, vy: 0, vz: 0, rotY: yaw, rotX: 0, ammo: akAmmo, pickupDelay: 0.5, bobPhase: 0 });
+    droppedItems.push({ type: itemType, placedOnBlock: true, x: surfaceHit.x, y: surfaceHit.y, z: surfaceHit.z, supX: surfaceHit.supX, supY: surfaceHit.supY, supZ: surfaceHit.supZ, vx: 0, vy: 0, vz: 0, rotY: yaw, rotX: 0, ammo: itemAmmo, pickupDelay: 0.5, bobPhase: 0 });
   } else {
-    droppedItems.push({ type: 'custom:ak47', placedOnBlock: false, x: playerPos.x + dirX * 0.7, y: playerPos.y - 0.2, z: playerPos.z + dirZ * 0.7, vx: dirX * 6.0, vy: 3.0 + dirY * 3.0, vz: dirZ * 6.0, rotY: yaw, rotX: 0, ammo: akAmmo, pickupDelay: 1.2, bobPhase: 0 });
+    droppedItems.push({ type: itemType, placedOnBlock: false, x: playerPos.x + dirX * 0.7, y: playerPos.y - 0.2, z: playerPos.z + dirZ * 0.7, vx: dirX * 6.0, vy: 3.0 + dirY * 3.0, vz: dirZ * 6.0, rotY: yaw, rotX: 0, ammo: itemAmmo, pickupDelay: 1.2, bobPhase: 0 });
   }
   isFiring = false;
   buildModeCategory = 'cubes';
   const sel = blockTypes.at(currentBlockIndex);
-  if (typeof updateSelectorCube === 'function' && sel) updateSelectorCube(sel.preview || `url('${sel.file}')`, sel.id);
+  if (typeof updateSelectorCube === 'function' && sel) updateSelectorCube(sel.preview || `url('${sel.file}')`, sel.name || sel.id);
   if (typeof updateWeaponUI === 'function') updateWeaponUI();
 }
 
 function equipItemFromWorld(it) {
   const idx = droppedItems.indexOf(it);
   if (idx === -1) return;
-  akAmmo = it.ammo;
+  if (it.type === 'custom:muha') {
+    window.activeToolMode = 'muha';
+    if (typeof muhaAmmo !== 'undefined') muhaAmmo = it.ammo;
+    if (typeof updateSelectorCube === 'function') updateSelectorCube("url('muhoartel.png')", 'Муховая арт.');
+  } else if (it.type === 'custom:aks74u') {
+    window.activeToolMode = 'aks74u';
+    if (typeof aksAmmo !== 'undefined') aksAmmo = it.ammo;
+    if (typeof updateSelectorCube === 'function') updateSelectorCube("url('aks74u.png')", 'АКС-74У');
+  } else if (it.type === 'custom:awp') {
+    window.activeToolMode = 'awp';
+    if (typeof awpAmmo !== 'undefined') awpAmmo = it.ammo;
+    if (typeof updateSelectorCube === 'function') updateSelectorCube("url('awp.png')", 'АВП');
+  } else if (it.type === 'custom:rpg7') {
+    window.activeToolMode = 'rpg7';
+    if (typeof rpgAmmo !== 'undefined') rpgAmmo = it.ammo;
+    if (typeof updateSelectorCube === 'function') updateSelectorCube("url('rpg7.png')", 'РПГ-7');
+  } else {
+    window.activeToolMode = 'ak47';
+    if (typeof akAmmo !== 'undefined') akAmmo = it.ammo;
+    if (typeof updateSelectorCube === 'function') updateSelectorCube("url('ak47.png')", 'АК-47');
+  }
   buildModeCategory = 'weapons';
-  if (typeof updateSelectorCube === 'function') updateSelectorCube(`url('ak47.png')`, 'АК-47');
   if (typeof updateWeaponUI === 'function') updateWeaponUI();
   droppedItems.splice(idx, 1);
   targetedPlacedItem = null;
   if (takeItemBtn) takeItemBtn.style.display = 'none';
   if (rotateItemBtn) rotateItemBtn.style.display = 'none';
 }
-
 if (takeItemBtn) {
   takeItemBtn.ontouchstart = e => { e.preventDefault(); e.stopPropagation(); if (targetedPlacedItem) equipItemFromWorld(targetedPlacedItem); };
   takeItemBtn.onmousedown = e => { e.stopPropagation(); if (targetedPlacedItem) equipItemFromWorld(targetedPlacedItem); };
@@ -99,17 +121,34 @@ function updateAndRenderItems(vpMatrix, dt) {
       if (!isItemWallOrFloor(it.x, ny, it.z)) it.y = ny;
       else if (it.vy < 0) { it.vy = 0; it.vx *= 0.7; it.vz *= 0.7; }
       it.rotY += 1.4 * dt; it.bobPhase += 3.0 * dt;
-      if (it.pickupDelay <= 0 && Math.hypot(playerPos.x - it.x, (playerPos.y - 0.9) - it.y, playerPos.z - it.z) < 1.35) { equipItemFromWorld(it); continue; }
+      const feetY = playerPos.y - EYE_HEIGHT;
+      const inBodyY = (it.y >= feetY - 0.5 && it.y <= playerPos.y + 0.4);
+      if (it.pickupDelay <= 0 && inBodyY && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 1.35) {
+        equipItemFromWorld(it);
+        continue;
+      }
     }
     const hoverY = it.placedOnBlock ? 0.12 : (0.24 + Math.sin(it.bobPhase) * 0.06);
     const rx = it.x - lastBuildPos.x, ry = (it.y + hoverY) - lastBuildPos.y, rz = it.z - lastBuildPos.z;
     const cy = Math.cos(it.rotY), sy = Math.sin(it.rotY), cx = Math.cos(it.rotX), sx = Math.sin(it.rotX);
     const mX = new Array(1,0,0,0, 0,cx,sx,0, 0,-sx,cx,0, 0,0,0,1);
     const mY = new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, rx,ry,rz,1);
-    drawMesh(ak47Mesh, ak47Tex, mulMat4(mulMat4(mX, mY), vpMatrix));
+    const mat = mulMat4(mulMat4(mX, mY), vpMatrix);
+
+    if (it.type === 'custom:muha' && typeof muhaArtelMeshes !== 'undefined') {
+      drawMesh(muhaArtelMeshes.body, muhaArtelTex, mat);
+      drawMesh(muhaArtelMeshes.sides, muhaWhiteTex, mat);
+    } else if (it.type === 'custom:aks74u' && typeof aks74uMesh !== 'undefined') {
+      drawMesh(aks74uMesh, aks74uTex, mat);
+    } else if (it.type === 'custom:awp' && typeof awpMesh !== 'undefined') {
+      drawMesh(awpMesh, awpTex, mat);
+    } else if (it.type === 'custom:rpg7' && typeof rpg7Mesh !== 'undefined') {
+      drawMesh(rpg7Mesh, rpg7Tex, mat);
+    } else {
+      drawMesh(ak47Mesh, ak47Tex, mat);
+    }
   }
   targetedPlacedItem = bestTarget;
   if (takeItemBtn) takeItemBtn.style.display = bestTarget ? 'flex' : 'none';
   if (rotateItemBtn) rotateItemBtn.style.display = bestTarget ? 'flex' : 'none';
 }
-

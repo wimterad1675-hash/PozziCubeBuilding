@@ -142,32 +142,36 @@ const tabCubes = document.getElementById('tabCubes'), tabHouses = document.getEl
 const invCubesGrid = document.getElementById('invCubesGrid'), invHousesGrid = document.getElementById('invHousesGrid');
 
 function populateQuickInventory() {
-  invCubesGrid.innerHTML = '';
-  for (let i = 0; i < blockTypes.length; i++) {
-    const bt = blockTypes[i], slot = document.createElement('div');
-    slot.className = 'inv-slot' + (buildModeCategory === 'cubes' && currentBlockIndex === i ? ' selected' : '');
-    slot.style.backgroundImage = `url('${bt.file}')`;
-    slot.innerText = bt.id;
-    slot.onclick = () => {
-      buildModeCategory = 'cubes'; currentBlockIndex = i;
-      updateSelectorCube(bt.preview || `url('${bt.file}')`, bt.id);
+  if (invCubesGrid) {
+    invCubesGrid.innerHTML = '';
+    for (let i = 0; i < blockTypes.length; i++) {
+      const bt = blockTypes[i], slot = document.createElement('div');
+      slot.className = 'inv-slot' + (buildModeCategory === 'cubes' && currentBlockIndex === i ? ' selected' : '');
+      slot.style.backgroundImage = `url('${bt.file}')`;
+      slot.innerText = bt.id;
+      slot.onclick = () => {
+        buildModeCategory = 'cubes'; currentBlockIndex = i;
+        updateSelectorCube(bt.preview || `url('${bt.file}')`, bt.id);
+        if (typeof updateWeaponUI === 'function') updateWeaponUI();
+        quickInvModal.style.display = 'none';
+      };
+      invCubesGrid.appendChild(slot);
+    }
+  }
+  if (invHousesGrid) {
+    invHousesGrid.innerHTML = '';
+    const hSlot = document.createElement('div');
+    hSlot.className = 'inv-slot' + (buildModeCategory === 'houses' ? ' selected' : '');
+    hSlot.style.backgroundImage = `url('текстураДома1.png')`;
+    hSlot.innerText = 'Дом';
+    hSlot.onclick = () => {
+      buildModeCategory = 'houses';
+      updateSelectorCube(`url('текстураДома1.png')`, 'Дом');
       if (typeof updateWeaponUI === 'function') updateWeaponUI();
       quickInvModal.style.display = 'none';
     };
-    invCubesGrid.appendChild(slot);
+    invHousesGrid.appendChild(hSlot);
   }
-  invHousesGrid.innerHTML = '';
-  const hSlot = document.createElement('div');
-  hSlot.className = 'inv-slot' + (buildModeCategory === 'houses' ? ' selected' : '');
-  hSlot.style.backgroundImage = `url('текстураДома1.png')`;
-  hSlot.innerText = 'Дом';
-  hSlot.onclick = () => {
-    buildModeCategory = 'houses';
-    updateSelectorCube(`url('текстураДома1.png')`, 'Дом');
-    if (typeof updateWeaponUI === 'function') updateWeaponUI();
-    quickInvModal.style.display = 'none';
-  };
-  invHousesGrid.appendChild(hSlot);
 }
 
 if (invBtn) {
@@ -175,8 +179,8 @@ if (invBtn) {
   invBtn.addEventListener('mousedown', e => { e.stopPropagation(); const open = quickInvModal.style.display === 'block'; if (!open) populateQuickInventory(); quickInvModal.style.display = open ? 'none' : 'block'; });
 }
 
-if (tabCubes) tabCubes.onclick = () => { tabCubes.classList.add('active'); tabHouses.classList.remove('active'); invCubesGrid.style.display = 'grid'; invHousesGrid.style.display = 'none'; };
-if (tabHouses) tabHouses.onclick = () => { tabHouses.classList.add('active'); tabCubes.classList.remove('active'); invHousesGrid.style.display = 'grid'; invCubesGrid.style.display = 'none'; };
+if (tabCubes) tabCubes.onclick = () => { tabCubes.classList.add('active'); if (tabHouses) tabHouses.classList.remove('active'); if (invCubesGrid) invCubesGrid.style.display = 'grid'; if (invHousesGrid) invHousesGrid.style.display = 'none'; };
+if (tabHouses) tabHouses.onclick = () => { if (tabHouses) tabHouses.classList.add('active'); if (tabCubes) tabCubes.classList.remove('active'); if (invHousesGrid) invHousesGrid.style.display = 'grid'; if (invCubesGrid) invCubesGrid.style.display = 'none'; };
 
 function handleBuildAction() {
   if (buildModeCategory === 'houses') {

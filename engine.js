@@ -65,7 +65,7 @@ function updateMeshBuffer(buf, verts, inds) {
   buf.count = inds.length;
 }
 function drawMesh(buf, tex, vpMatrix) {
-  if (buf.count === 0) return;
+  if (!buf || buf.count === 0) return;
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniformMatrix4fv(uMatrix, false, vpMatrix);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf.vbo);
   gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);

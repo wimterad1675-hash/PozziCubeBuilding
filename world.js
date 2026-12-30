@@ -1,8 +1,10 @@
-const TOTAL_BLOCKS = 31;
-const blockTypes = [];
-for (let i = 1; i <= TOTAL_BLOCKS; i++) {
-  blockTypes.push({ id: i, file: `${i}.png`, tex: loadTexture(`${i}.png`), mesh: createMeshBuffer(), preview: '' });
+const TOTAL_BLOCKS = 32;
+const GLASS_BLOCK_ID = 32;
+const blockTypes = new Array();
+for (let i = 1; i <= 31; i++) {
+  blockTypes.push({ id: i, name: String(i), file: `${i}.png`, tex: loadTexture(`${i}.png`), mesh: createMeshBuffer(), preview: '' });
 }
+blockTypes.push({ id: GLASS_BLOCK_ID, name: 'Стекло', file: 'grass.png', tex: loadTexture('grass.png'), mesh: createMeshBuffer(), preview: '', transparent: true });
 
 const blockSelector = document.getElementById('blockSelector');
 const faceTop = document.getElementById('faceTop'), faceLeft = document.getElementById('faceLeft'), faceRight = document.getElementById('faceRight');
@@ -17,12 +19,12 @@ function updateSelectorCube(bgUrl, id) {
 }
 
 for (let i = 0; i < blockTypes.length; i++) {
-  const item = blockTypes[i], img = new Image();
+  const item = blockTypes.at(i), img = new Image();
   img.onload = () => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
     c.getContext('2d').drawImage(img, 0, 0, 64, 64);
     item.preview = `url('${c.toDataURL()}')`;
-    if (i === currentBlockIndex) updateSelectorCube(item.preview, item.id);
+    if (i === currentBlockIndex) updateSelectorCube(item.preview, item.name || item.id);
   };
   img.src = item.file;
 }
@@ -31,12 +33,11 @@ function nextBlock() {
   if (typeof buildModeCategory !== 'undefined') buildModeCategory = 'cubes';
   if (typeof updateWeaponUI === 'function') updateWeaponUI();
   currentBlockIndex = (currentBlockIndex + 1) % blockTypes.length;
-  const sel = blockTypes[currentBlockIndex];
-  updateSelectorCube(sel.preview || `url('${sel.file}')`, sel.id);
+  const sel = blockTypes.at(currentBlockIndex);
+  updateSelectorCube(sel.preview || `url('${sel.file}')`, sel.name || sel.id);
 }
 blockSelector.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); nextBlock(); }, { passive: false });
 blockSelector.addEventListener('mousedown', e => { e.stopPropagation(); nextBlock(); });
-
 const HALF = 128;
 const worldEdits = new Map();
 
@@ -76,28 +77,28 @@ function rebuildWorldMesh() {
   lastBuildPos = { x: px, y: py, z: pz };
   needRebuild = false;
 
-  const verts = Array.from({ length: TOTAL_BLOCKS }, () => []);
-  const inds = Array.from({ length: TOTAL_BLOCKS }, () => []);
+  const verts = Array.from({ length: TOTAL_BLOCKS }, () => new Array());
+  const inds = Array.from({ length: TOTAL_BLOCKS }, () => new Array());
   const minX = px - r, maxX = px + r, minZ = pz - r, maxZ = pz + r;
   const playerAboveGround = playerPos.y > 0;
   const visitedEdits = new Set();
 
   function emitCube(x, y, z, id) {
     if (id < 1 || id > TOTAL_BLOCKS) return;
-    const v = verts[id - 1], ind = inds[id - 1];
+    const v = verts.at(id - 1), ind = inds.at(id - 1);
+    const isFaceOpen = (nid) => nid === 0 || (nid === GLASS_BLOCK_ID && id !== GLASS_BLOCK_ID);
     const lx = x - px, ly = y - py, lz = z - pz;
     const x0 = lx - 0.5, x1 = lx + 0.5, y0 = ly, y1 = ly + 1, z0 = lz - 0.5, z1 = lz + 0.5;
 
-    if (getBlock(x, y + 1, z) === 0) addFaceFast(v, ind, x0,y1,z1, x1,y1,z1, x1,y1,z0, x0,y1,z0, 1.00);
-    if (getBlock(x, y - 1, z) === 0 && !(y === 0 && playerAboveGround && x >= -HALF && x < HALF && z >= -HALF && z < HALF)) {
+    if (isFaceOpen(getBlock(x, y + 1, z))) addFaceFast(v, ind, x0,y1,z1, x1,y1,z1, x1,y1,z0, x0,y1,z0, 1.00);
+    if (isFaceOpen(getBlock(x, y - 1, z)) && !(y === 0 && playerAboveGround && x >= -HALF && x < HALF && z >= -HALF && z < HALF)) {
       addFaceFast(v, ind, x0,y0,z0, x1,y0,z0, x1,y0,z1, x0,y0,z1, 0.50);
     }
-    if (getBlock(x, y, z + 1) === 0) addFaceFast(v, ind, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1, 0.85);
-    if (getBlock(x, y, z - 1) === 0) addFaceFast(v, ind, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0, 0.85);
-    if (getBlock(x + 1, y, z) === 0) addFaceFast(v, ind, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1, 0.70);
-    if (getBlock(x - 1, y, z) === 0) addFaceFast(v, ind, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0, 0.70);
+    if (isFaceOpen(getBlock(x, y, z + 1))) addFaceFast(v, ind, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1, 0.85);
+    if (isFaceOpen(getBlock(x, y, z - 1))) addFaceFast(v, ind, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0, 0.85);
+    if (isFaceOpen(getBlock(x + 1, y, z))) addFaceFast(v, ind, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1, 0.70);
+    if (isFaceOpen(getBlock(x - 1, y, z))) addFaceFast(v, ind, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0, 0.70);
   }
-
   const startZ = Math.max(-HALF, minZ), endZ = Math.min(HALF - 1, maxZ);
   const startX = Math.max(-HALF, minX), endX = Math.min(HALF - 1, maxX);
 
@@ -114,12 +115,12 @@ function rebuildWorldMesh() {
     if (id === 0 || visitedEdits.has(key)) continue;
     visitedEdits.add(key);
     const parts = key.split(',');
-    const bx = Number(parts[0]), by = Number(parts[1]), bz = Number(parts[2]);
+    const bx = Number(parts.at(0)), by = Number(parts.at(1)), bz = Number(parts.at(2));
     if (by >= 0 && by <= 5 && bx >= -HALF && bx < HALF && bz >= -HALF && bz < HALF) continue;
     if (Math.abs(bx - px) <= r && Math.abs(by - py) <= r && Math.abs(bz - pz) <= r) emitCube(bx, by, bz, id);
   }
 
-  for (let i = 0; i < TOTAL_BLOCKS; i++) updateMeshBuffer(blockTypes[i].mesh, verts[i], inds[i]);
+  for (let i = 0; i < TOTAL_BLOCKS; i++) updateMeshBuffer(blockTypes.at(i).mesh, verts.at(i), inds.at(i));
 }
 
 function raycast() {
@@ -136,7 +137,7 @@ function raycast() {
 function buildBlock() {
   const res = raycast();
   if (res.hit && getBlock(res.px, res.py, res.pz) === 0) {
-    setBlock(res.px, res.py, res.pz, blockTypes[currentBlockIndex].id);
+    setBlock(res.px, res.py, res.pz, blockTypes.at(currentBlockIndex).id);
     if (checkPlayerCollision(playerPos.x, playerPos.y, playerPos.z)) setBlock(res.px, res.py, res.pz, 0);
   }
 }
@@ -156,8 +157,14 @@ function renderWorld(aspect) {
 
   const vpMatrix = getViewProj(aspect, lastBuildPos);
   for (let i = 0; i < TOTAL_BLOCKS; i++) {
-    const b = blockTypes[i];
-    drawMesh(b.mesh, b.tex, vpMatrix);
+    const b = blockTypes.at(i);
+    if (!b.transparent) drawMesh(b.mesh, b.tex, vpMatrix);
+  }
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  for (let i = 0; i < TOTAL_BLOCKS; i++) {
+    const b = blockTypes.at(i);
+    if (b.transparent) drawMesh(b.mesh, b.tex, vpMatrix);
   }
 
   if (typeof renderHouses === 'function') renderHouses(vpMatrix);
@@ -165,4 +172,3 @@ function renderWorld(aspect) {
   if (typeof updateAndRenderEntities === 'function') updateAndRenderEntities(vpMatrix);
   if (typeof updateAndRenderWeapons === 'function') updateAndRenderWeapons(vpMatrix);
 }
-

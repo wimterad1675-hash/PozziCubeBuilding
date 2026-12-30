@@ -181,6 +181,26 @@ if (breakBtnEl) {
   breakBtnEl.addEventListener('touchstart', tryBreakLookedCar, { capture: true, passive: true });
   breakBtnEl.addEventListener('mousedown', tryBreakLookedCar, { capture: true });
 }
+const pendingHouseBatches = new Map();
+let outboundHouseOps = new Array();
+let houseSeqCounter = 1;
+
+setInterval(() => {
+  if (typeof mpConnected === 'undefined' || !mpConnected) return;
+  if (outboundHouseOps.length > 0) {
+    const seq = houseSeqCounter++;
+    const ops = outboundHouseOps.slice();
+    outboundHouseOps.length = 0;
+    pendingHouseBatches.set(seq, { seq: seq, ops: ops, tries: 0 });
+    broadcastPacket({ type: 'C26_HouseBatch', seq: seq, ops: ops });
+  }
+  for (const [seq, item] of pendingHouseBatches) {
+    item.tries++;
+    if (item.tries > 18) { pendingHouseBatches.delete(seq); continue; }
+    broadcastPacket({ type: 'C26_HouseBatch', seq: seq, ops: item.ops });
+  }
+}, 140);
+
 setInterval(() => {
   if (typeof mpConnected === 'undefined' || !mpConnected || typeof placedHouses === 'undefined') return;
   const curUids = new Set();
@@ -191,37 +211,41 @@ setInterval(() => {
     if (!h.uid) {
       h.uid = makeNetUid();
       knownHouseUids.set(h.uid, stateStr);
-      sendRepeatPacket({ type: 'C20_ObjAdd', kind: 'house', uid: h.uid, data: new Array(h.x, h.y, h.z, rY, h.partsAlive.slice()) });
+      outboundHouseOps.push(new Array(1, h.uid, h.x, h.y, h.z, rY, h.partsAlive.slice()));
     } else if (knownHouseUids.get(h.uid) !== stateStr) {
       knownHouseUids.set(h.uid, stateStr);
-      sendRepeatPacket({ type: 'C23_HouseParts', uid: h.uid, rotY: rY, parts: h.partsAlive.slice() });
+      outboundHouseOps.push(new Array(2, h.uid, rY, h.partsAlive.slice()));
     }
     curUids.add(h.uid);
   }
   for (const uid of knownHouseUids.keys()) {
     if (!curUids.has(uid)) {
       knownHouseUids.delete(uid);
-      sendRepeatPacket({ type: 'C21_ObjDel', kind: 'house', uid: uid });
+      outboundHouseOps.push(new Array(0, uid));
     }
   }
 }, 60);
 
 let lastSentCarUid = '';
 let lastSentCarSeat = -1;
+let lastSeatBeat = 0;
 setInterval(() => {
   if (typeof mpConnected === 'undefined' || !mpConnected || typeof vehicles === 'undefined') return;
   const sv = (typeof seatedVehicle !== 'undefined' && seatedVehicle) ? seatedVehicle : null;
   const curUid = sv && sv.uid ? sv.uid : '';
+  const curIdx = sv ? vehicles.indexOf(sv) : -1;
   const seatIdx = sv ? sv.passengers.indexOf('local_player') : -1;
+  const now = Date.now();
 
-  if (curUid !== lastSentCarUid || seatIdx !== lastSentCarSeat) {
+  if (curUid !== lastSentCarUid || seatIdx !== lastSentCarSeat || (sv && now - lastSeatBeat > 800)) {
     lastSentCarUid = curUid;
     lastSentCarSeat = seatIdx;
-    broadcastPacket({ type: 'C10_CarSeatState', carUid: curUid, seat: seatIdx });
+    lastSeatBeat = now;
+    broadcastPacket({ type: 'C10_CarSeatState', carUid: curUid, idx: curIdx, seat: seatIdx });
   }
-  if (sv && curUid && seatIdx === 0) {
+  if (sv && seatIdx === 0 && (!sv._remoteDrivingUntil || now > sv._remoteDrivingUntil)) {
     broadcastPacket({
-      type: 'C11_CarMoveSingle', uid: curUid,
+      type: 'C11_CarMoveSingle', uid: curUid, idx: curIdx,
       x: Number(sv.x.toFixed(2)), y: Number(sv.y.toFixed(2)), z: Number(sv.z.toFixed(2)),
       rotY: Number((sv.rotY || 0).toFixed(3)), wheelSpin: Number((sv.wheelSpin || 0).toFixed(2))
     });
@@ -279,10 +303,29 @@ handleIncomingPacket = function(senderId, pkt) {
     return;
   }
 
-  if (pkt.type === 'C25_RotAck' && pkt.target === mpMyId) {
-    pendingRotBatches.delete(pkt.seq);
+  if (pkt.type === 'C26_HouseAck' && pkt.target === mpMyId) { pendingHouseBatches.delete(pkt.seq); return; }
+  if (pkt.type === 'C26_HouseBatch' && Array.isArray(pkt.ops) && typeof placedHouses !== 'undefined') {
+    for (let i = 0; i < pkt.ops.length; i++) {
+      const op = pkt.ops.at(i);
+      const kind = op.at(0), uid = op.at(1);
+      if (kind === 1 && !knownHouseUids.has(uid)) {
+        const rY = op.at(5), parts = op.at(6).slice();
+        knownHouseUids.set(uid, Number((rY || 0).toFixed(4)) + '|' + JSON.stringify(parts));
+        placedHouses.push({ uid: uid, x: op.at(2), y: op.at(3), z: op.at(4), rotY: rY, partsAlive: parts });
+      } else if (kind === 2) {
+        const h = placedHouses.find(x => x.uid === uid);
+        if (h) { h.rotY = op.at(2); h.partsAlive = op.at(3).slice(); knownHouseUids.set(uid, Number((h.rotY || 0).toFixed(4)) + '|' + JSON.stringify(h.partsAlive)); }
+      } else if (kind === 0) {
+        knownHouseUids.delete(uid);
+        const idx = placedHouses.findIndex(x => x.uid === uid);
+        if (idx !== -1) placedHouses.splice(idx, 1);
+      }
+    }
+    broadcastPacket({ type: 'C26_HouseAck', target: senderId, seq: pkt.seq });
     return;
   }
+
+  if (pkt.type === 'C25_RotAck' && pkt.target === mpMyId) { pendingRotBatches.delete(pkt.seq); return; }
   if (pkt.type === 'C25_RotBatch' && Array.isArray(pkt.ops) && typeof rotatedBlocks !== 'undefined') {
     let changed = false;
     for (let i = 0; i < pkt.ops.length; i++) {
@@ -301,9 +344,7 @@ handleIncomingPacket = function(senderId, pkt) {
     broadcastPacket({ type: 'C25_RotAck', target: senderId, seq: pkt.seq });
     return;
   }
-
   if (pkt.type === 'S14_VehListSync') return;
-
   if (pkt.type === 'S09_EntitiesSync' && !mpIsHost && Array.isArray(pkt.mobs)) {
     const now = Date.now();
     pkt.mobs = pkt.mobs.filter(m => !recentlyKilledMobs.some(k => now < k.until && Math.hypot(m.at(1) - k.x, m.at(3) - k.z) < 3.5));
@@ -316,96 +357,59 @@ handleIncomingPacket = function(senderId, pkt) {
     lastClientMobCount = typeof entities !== 'undefined' ? entities.length : -1;
     window._prevClientMobs = typeof entities !== 'undefined' ? entities.map(e => ({ x: e.x, z: e.z })) : new Array();
     window._mpSuppressMobKill = false;
-  }
-  else if (pkt.type === 'C12_ClientMobKilled' && mpIsHost && typeof entities !== 'undefined' && Array.isArray(pkt.alive)) {
+  } else if (pkt.type === 'C12_ClientMobKilled' && mpIsHost && typeof entities !== 'undefined' && Array.isArray(pkt.alive)) {
     for (let i = entities.length - 1; i >= 0; i--) {
       const e = entities.at(i);
       if (!pkt.alive.some(a => Math.hypot(e.x - a.at(0), e.z - a.at(1)) < 4.5)) entities.splice(i, 1);
     }
-  }
-  else if (pkt.type === 'C20_ObjAdd') {
+  } else if (pkt.type === 'C20_ObjAdd') {
     const d = pkt.data;
-    if (pkt.kind === 'rot' && typeof rotatedBlocks !== 'undefined' && !knownRotUids.has(pkt.uid)) {
-      knownRotUids.add(pkt.uid);
-      rotatedBlocks.push({ uid: pkt.uid, x: d.at(0), y: d.at(1), z: d.at(2), id: d.at(3), rotY: d.at(4) });
-      lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity };
-      rotMeshDirty = true;
-    }
-    else if (pkt.kind === 'item' && typeof droppedItems !== 'undefined' && !knownItemUids.has(pkt.uid)) {
+    if (pkt.kind === 'item' && typeof droppedItems !== 'undefined' && !knownItemUids.has(pkt.uid)) {
       knownItemUids.add(pkt.uid);
-      droppedItems.push({
-        uid: pkt.uid, type: 'custom:ak47', placedOnBlock: d.at(0) === 1,
-        x: d.at(1), y: d.at(2), z: d.at(3), supX: d.at(4), supY: d.at(5), supZ: d.at(6),
-        vx: d.at(7), vy: d.at(8), vz: d.at(9), rotY: d.at(10), rotX: d.at(11),
-        ammo: d.at(12), pickupDelay: 0.5, bobPhase: 0
-      });
-    }
-    else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined' && !knownVehUids.has(pkt.uid)) {
+      droppedItems.push({ uid: pkt.uid, type: 'custom:ak47', placedOnBlock: d.at(0) === 1, x: d.at(1), y: d.at(2), z: d.at(3), supX: d.at(4), supY: d.at(5), supZ: d.at(6), vx: d.at(7), vy: d.at(8), vz: d.at(9), rotY: d.at(10), rotX: d.at(11), ammo: d.at(12), pickupDelay: 0.5, bobPhase: 0 });
+    } else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined' && !knownVehUids.has(pkt.uid)) {
       knownVehUids.add(pkt.uid);
       if (typeof spawnCar1At === 'function') spawnCar1At(d.at(0), d.at(1), d.at(2), d.at(3));
       if (vehicles.length > 0) vehicles.at(vehicles.length - 1).uid = pkt.uid;
     }
-    else if (pkt.kind === 'house' && typeof placedHouses !== 'undefined' && !knownHouseUids.has(pkt.uid)) {
-      knownHouseUids.set(pkt.uid, Number((d.at(3) || 0).toFixed(4)) + '|' + JSON.stringify(d.at(4)));
-      placedHouses.push({ uid: pkt.uid, x: d.at(0), y: d.at(1), z: d.at(2), rotY: d.at(3), partsAlive: d.at(4).slice() });
-    }
-  }
-  else if (pkt.type === 'C21_ObjDel') {
-    if (pkt.kind === 'rot' && typeof rotatedBlocks !== 'undefined') {
-      knownRotUids.delete(pkt.uid);
-      const idx = rotatedBlocks.findIndex(x => x.uid === pkt.uid);
-      if (idx !== -1) { rotatedBlocks.splice(idx, 1); lastRotBuildPos = { x: Infinity, y: Infinity, z: Infinity }; rotMeshDirty = true; }
-    }
-    else if (pkt.kind === 'item' && typeof droppedItems !== 'undefined') {
+  } else if (pkt.type === 'C21_ObjDel') {
+    if (pkt.kind === 'item' && typeof droppedItems !== 'undefined') {
       knownItemUids.delete(pkt.uid);
       const idx = droppedItems.findIndex(x => x.uid === pkt.uid);
       if (idx !== -1) droppedItems.splice(idx, 1);
-    }
-    else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined') {
+    } else if (pkt.kind === 'veh' && typeof vehicles !== 'undefined') {
       knownVehUids.delete(pkt.uid);
       const idx = vehicles.findIndex(x => x.uid === pkt.uid);
-      if (idx !== -1) {
-        if (typeof seatedVehicle !== 'undefined' && seatedVehicle === vehicles.at(idx)) seatedVehicle = null;
-        vehicles.splice(idx, 1);
-      }
+      if (idx !== -1) { if (typeof seatedVehicle !== 'undefined' && seatedVehicle === vehicles.at(idx)) seatedVehicle = null; vehicles.splice(idx, 1); }
     }
-    else if (pkt.kind === 'house' && typeof placedHouses !== 'undefined') {
-      knownHouseUids.delete(pkt.uid);
-      const idx = placedHouses.findIndex(x => x.uid === pkt.uid);
-      if (idx !== -1) placedHouses.splice(idx, 1);
-    }
-  }
-  else if (pkt.type === 'C22_ItemRot' && typeof droppedItems !== 'undefined') {
+  } else if (pkt.type === 'C22_ItemRot' && typeof droppedItems !== 'undefined') {
     const it = droppedItems.find(x => x.uid === pkt.uid);
     if (it) { it.rotY = pkt.rotY; it.rotX = pkt.rotX; }
-  }
-  else if (pkt.type === 'C23_HouseParts' && typeof placedHouses !== 'undefined') {
-    const h = placedHouses.find(x => x.uid === pkt.uid);
-    if (h) {
-      if (pkt.rotY !== undefined) h.rotY = pkt.rotY;
-      h.partsAlive = pkt.parts.slice();
-      knownHouseUids.set(pkt.uid, Number((h.rotY || 0).toFixed(4)) + '|' + JSON.stringify(h.partsAlive));
-    }
-  }
-    else if (pkt.type === 'C10_CarSeatState') {
+  } else if (pkt.type === 'C10_CarSeatState') {
     const rp = remotePlayers.get(senderId);
-    if (rp) { rp.carUid = pkt.carUid; rp.carSeat = pkt.seat; }
+    if (rp) { rp.carUid = pkt.carUid; rp.carIdx = pkt.idx; rp.carSeat = pkt.seat; }
     if (typeof vehicles !== 'undefined') {
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles.at(i);
+        const match = (pkt.carUid && v.uid === pkt.carUid) || (pkt.carUid && pkt.idx === i);
         const idx = v.passengers.indexOf(senderId);
-        if (v.uid === pkt.carUid && idx === -1) v.passengers.push(senderId);
-        else if (v.uid !== pkt.carUid && idx !== -1) v.passengers.splice(idx, 1);
+        if (match) {
+          if (pkt.seat === 0) { if (idx !== -1) v.passengers.splice(idx, 1); v.passengers.unshift(senderId); }
+          else if (idx === -1) v.passengers.push(senderId);
+        } else if (idx !== -1) v.passengers.splice(idx, 1);
       }
     }
-  }
-  else if (pkt.type === 'C11_CarMoveSingle' && typeof vehicles !== 'undefined') {
-    const v = vehicles.find(x => x.uid === pkt.uid);
-    if (v && (v !== seatedVehicle || v.passengers.indexOf('local_player') !== 0)) {
+  } else if (pkt.type === 'C11_CarMoveSingle' && typeof vehicles !== 'undefined') {
+    const v = vehicles.find(x => x.uid === pkt.uid) || vehicles.at(pkt.idx);
+    if (v) {
+      const idx = v.passengers.indexOf(senderId);
+      if (idx !== 0) { if (idx !== -1) v.passengers.splice(idx, 1); v.passengers.unshift(senderId); }
+      v._remoteDrivingUntil = Date.now() + 400;
       v.netX = pkt.x; v.netY = pkt.y; v.netZ = pkt.z; v.rotY = pkt.rotY; v.wheelSpin = pkt.wheelSpin;
     }
   }
 };
+
 const baseRenderRemote = typeof renderRemotePlayers === 'function' ? renderRemotePlayers : function(vpMatrix) {
   if (typeof mpConnected === 'undefined' || !mpConnected || remotePlayers.size === 0) return;
   for (const rp of remotePlayers.values()) {
@@ -416,13 +420,14 @@ const baseRenderRemote = typeof renderRemotePlayers === 'function' ? renderRemot
     const modelType = sk ? sk.model : 'sphere', sc = sk ? sk.scale : new Array(1.0, 1.0, 1.0);
     const cy = Math.cos(rp.yaw), sy = Math.sin(rp.yaw);
     if (modelType === 'plane') {
-      const px = rp.curX - lastBuildPos.x, py = (rp.curY - EYE_HEIGHT) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
-      const mat = mulMat4(new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1), vpMatrix);
-      drawMesh(playerPlaneMesh, tex, mat); drawMesh(playerPlaneEyesMesh, eTex, mat);
+      const sx = sc.at(0), syScale = sc.at(1);
+      const px = rp.curX - lastBuildPos.x, py = (rp.curY - 2.0 * syScale) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
+      if (typeof drawBentPlane === 'function') drawBentPlane(tex, eTex, px, py, pz, rp.yaw, rp.pitch || 0, sx, syScale, vpMatrix);
     } else {
-      const px = rp.curX - lastBuildPos.x, py = (rp.curY - EYE_HEIGHT + 0.46 * sc.at(1)) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
+      const syScale = sc.at(1), mEye = Math.max(0.62, Math.max(0.7, 0.92 * syScale) * 0.88);
+      const px = rp.curX - lastBuildPos.x, py = (rp.curY - mEye + 0.46 * syScale) - lastBuildPos.y, pz = rp.curZ - lastBuildPos.z;
       const cp = Math.cos(rp.pitch), sp = Math.sin(rp.pitch);
-      const sMat = new Array(sc.at(0),0,0,0, 0,sc.at(1),0,0, 0,0,sc.at(2),0, 0,0,0,1);
+      const sMat = new Array(sc.at(0),0,0,0, 0,syScale,0,0, 0,0,sc.at(2),0, 0,0,0,1);
       const rxMat = new Array(1,0,0,0, 0,cp,sp,0, 0,-sp,cp,0, 0,0,0,1);
       const ryMat = new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1);
       const mat = mulMat4(mulMat4(mulMat4(sMat, rxMat), ryMat), vpMatrix);
@@ -435,22 +440,18 @@ renderRemotePlayers = function(vpMatrix) {
   if (typeof mpConnected !== 'undefined' && mpConnected && typeof vehicles !== 'undefined') {
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles.at(i);
-      const iAmDriver = (v === seatedVehicle && v.passengers.indexOf('local_player') === 0);
+      const iAmDriver = (v === seatedVehicle && v.passengers.indexOf('local_player') === 0 && (!v._remoteDrivingUntil || Date.now() > v._remoteDrivingUntil));
       if (!iAmDriver && v.netX !== undefined) {
         v.x += (v.netX - v.x) * 0.45; v.y += (v.netY - v.y) * 0.45; v.z += (v.netZ - v.z) * 0.45;
       }
     }
     for (const rp of remotePlayers.values()) {
       if (rp.carUid) {
-        const v = vehicles.find(x => x.uid === rp.carUid);
+        const v = vehicles.find(x => x.uid === rp.carUid) || vehicles.at(rp.carIdx);
         if (v) {
-          const s = rp.carSeat || 0;
-          const sideOff = (s % 2 === 0) ? -0.26 : 0.26;
-          const backOff = Math.floor(s / 2) * 0.45 - 0.15;
+          const s = rp.carSeat || 0, sideOff = (s % 2 === 0) ? -0.26 : 0.26, backOff = Math.floor(s / 2) * 0.45 - 0.15;
           const cy = Math.cos(v.rotY), sy = Math.sin(v.rotY);
-          rp.curX = v.x + sideOff * cy - backOff * sy;
-          rp.curZ = v.z - sideOff * sy - backOff * cy;
-          rp.curY = v.y + 1.85;
+          rp.curX = v.x + sideOff * cy - backOff * sy; rp.curZ = v.z - sideOff * sy - backOff * cy; rp.curY = v.y + 1.85;
           rp.x = rp.curX; rp.y = rp.curY; rp.z = rp.curZ;
         }
       }
@@ -461,8 +462,5 @@ renderRemotePlayers = function(vpMatrix) {
 
 if (typeof renderHouses === 'function') {
   const prevHousesExtra = renderHouses;
-  renderHouses = function(vpMatrix) {
-    prevHousesExtra(vpMatrix);
-    renderRemotePlayers(vpMatrix);
-  };
+  renderHouses = function(vpMatrix) { prevHousesExtra(vpMatrix); renderRemotePlayers(vpMatrix); };
 }

@@ -1,12 +1,28 @@
 let playerPos = { x: 0, y: 8.0, z: 0 }, yaw = 0, pitch = -0.35;
-const PLAYER_RADIUS = 0.3, PLAYER_HEIGHT = 1.8, EYE_HEIGHT = 1.62;
+const PLAYER_RADIUS = 0.3, PLAYER_HEIGHT = 1.8;
+let EYE_HEIGHT = 1.62;
 let velY = 0, isGrounded = false, cameraMode = 1;
 let playerTex = loadTexture('pozzi2.png'), noseTex = loadTexture('original.png');
 let playerSkinModel = 'sphere';
-let playerSkinScale = [1.0, 1.0, 1.0];
+let playerSkinScale = new Array(1.0, 1.0, 1.0);
+
+function getPlayerMetrics() {
+  const sx = Array.isArray(playerSkinScale) ? playerSkinScale.at(0) : 1.0;
+  const sy = Array.isArray(playerSkinScale) ? playerSkinScale.at(1) : 1.0;
+  if (playerSkinModel === 'plane') {
+    const h = 2.32 * sy;
+    const eye = 2.0 * sy;
+    EYE_HEIGHT = eye;
+    return { radius: Math.min(0.49, 0.395 * sx), height: h, eye: eye };
+  }
+  const h = Math.max(0.7, 0.92 * sy);
+  const eye = Math.max(0.62, h * 0.88);
+  EYE_HEIGHT = eye;
+  return { radius: Math.max(0.22, 0.3 * sx), height: h, eye: eye };
+}
 
 function createPlayerSphereMesh(w, h, d, rings, sectors) {
-  const v = [], ind = [], rx = w / 2, ry = h / 2, rz = d / 2;
+  const v = new Array(), ind = new Array(), rx = w / 2, ry = h / 2, rz = d / 2;
   for (let r = 0; r <= rings; r++) {
     const phi = (r / rings) * Math.PI, y = Math.cos(phi) * ry, rr = Math.sin(phi);
     for (let s = 0; s <= sectors; s++) {
@@ -23,9 +39,8 @@ function createPlayerSphereMesh(w, h, d, rings, sectors) {
   }
   const buf = createMeshBuffer(); updateMeshBuffer(buf, v, ind); return buf;
 }
-
 function createPlayerNoseMesh() {
-  const v = [], ind = [], cols = 16, rows = 10, rx = 0.512, ry = (0.92 / 3) * 0.52, maxA = Math.PI * 0.40;
+  const v = new Array(), ind = new Array(), cols = 16, rows = 10, rx = 0.512, ry = (0.92 / 3) * 0.52, maxA = Math.PI * 0.40;
   for (let r = 0; r <= rows; r++) {
     const ty = r / rows, y = (0.5 - ty) * 2 * ry, cosY = Math.cos((0.5 - ty) * 0.55);
     for (let c = 0; c <= cols; c++) {
@@ -43,38 +58,66 @@ function createPlayerNoseMesh() {
   const buf = createMeshBuffer(); updateMeshBuffer(buf, v, ind); return buf;
 }
 
-function createPlayerPlaneMesh() {
-  const v = [], ind = [], hw = 0.4, h = 2.32;
-  v.push(-hw,0,0,0,1,1, hw,0,0,1,1,1, hw,h,0,1,0,1, -hw,h,0,0,0,1);
+function createPlaneSegmentMesh(y0, y1, v0, v1) {
+  const v = new Array(), ind = new Array(), hw = 0.4, h = y1 - y0;
+  v.push(-hw,0,0,0,v1,1, hw,0,0,1,v1,1, hw,h,0,1,v0,1, -hw,h,0,0,v0,1);
   ind.push(0,1,2, 0,2,3, 0,2,1, 0,3,2);
   const buf = createMeshBuffer(); updateMeshBuffer(buf, v, ind); return buf;
 }
 
+const planeSeg1 = createPlaneSegmentMesh(0.0,  0.80, 1.0 - 0.80/2.32, 1.0);
+const planeSeg2 = createPlaneSegmentMesh(0.80, 1.60, 1.0 - 1.60/2.32, 1.0 - 0.80/2.32);
+const planeSeg3 = createPlaneSegmentMesh(1.60, 2.32, 0.0,             1.0 - 1.60/2.32);
+
 function createPlayerPlaneEyesMesh() {
-  const v = [], ind = [], ew = 0.34, eh = 0.15, eyeY = 2.0, zOff = -0.025;
+  const v = new Array(), ind = new Array(), ew = 0.34, eh = 0.15, eyeY = 0.40, zOff = -0.025;
   v.push(-ew,eyeY-eh,zOff,0,1,1, ew,eyeY-eh,zOff,1,1,1, ew,eyeY+eh,zOff,1,0,1, -ew,eyeY+eh,zOff,0,0,1);
   ind.push(0,1,2, 0,2,3, 0,2,1, 0,3,2);
   const buf = createMeshBuffer(); updateMeshBuffer(buf, v, ind); return buf;
 }
 
 const playerSphereMesh = createPlayerSphereMesh(1.0, 0.92, 1.0, 18, 18), playerNoseMesh = createPlayerNoseMesh();
-const playerPlaneMesh = createPlayerPlaneMesh(), playerPlaneEyesMesh = createPlayerPlaneEyesMesh();
+const playerPlaneEyesMesh = createPlayerPlaneEyesMesh();
+function drawBentPlane(tex, eTex, baseX, baseY, baseZ, yawAng, pitchAng, sx, syScale, vpMatrix) {
+  const cy = Math.cos(yawAng), sy = Math.sin(yawAng);
+  const bend = Math.max(0, -pitchAng) * 0.85;
+  const a1 = bend * 0.12, a2 = bend * 0.50, a3 = bend * 1.00;
+  const h1 = 0.80 * syScale, h2 = 0.80 * syScale;
+
+  const drawSeg = (mesh, localY, localZ, tilt, withEyes) => {
+    const wx = baseX - sy * localZ;
+    const wy = baseY + localY;
+    const wz = baseZ - cy * localZ;
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    const sMat = new Array(sx,0,0,0, 0,syScale,0,0, 0,0,1,0, 0,0,0,1);
+    const rxMat = new Array(1,0,0,0, 0,ct,-st,0, 0,st,ct,0, 0,0,0,1);
+    const ryMat = new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, wx,wy,wz,1);
+    const mat = mulMat4(mulMat4(mulMat4(sMat, rxMat), ryMat), vpMatrix);
+    drawMesh(mesh, tex, mat);
+    if (withEyes) drawMesh(playerPlaneEyesMesh, eTex, mat);
+  };
+
+  drawSeg(planeSeg1, 0, 0, a1, false);
+  const y2 = h1 * Math.cos(a1), z2 = h1 * Math.sin(a1);
+  drawSeg(planeSeg2, y2, z2, a2, false);
+  const y3 = y2 + h2 * Math.cos(a2), z3 = z2 + h2 * Math.sin(a2);
+  drawSeg(planeSeg3, y3, z3, a3, true);
+}
 
 function renderPlayerModel(vpMatrix) {
   if (cameraMode === 1) return;
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const m = getPlayerMetrics();
   if (playerSkinModel === 'plane') {
-    const px = playerPos.x - lastBuildPos.x, py = (playerPos.y - EYE_HEIGHT) - lastBuildPos.y, pz = playerPos.z - lastBuildPos.z;
-    const modelMat = mulMat4([cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1], vpMatrix);
-    drawMesh(playerPlaneMesh, playerTex, modelMat);
-    drawMesh(playerPlaneEyesMesh, noseTex, modelMat);
+    const px = playerPos.x - lastBuildPos.x, py = (playerPos.y - m.eye) - lastBuildPos.y, pz = playerPos.z - lastBuildPos.z;
+    drawBentPlane(playerTex, noseTex, px, py, pz, yaw, pitch, playerSkinScale.at(0), playerSkinScale.at(1), vpMatrix);
   } else {
-    const sx = playerSkinScale[0], syScale = playerSkinScale[1], sz = playerSkinScale[2];
-    const px = playerPos.x - lastBuildPos.x, py = (playerPos.y - EYE_HEIGHT + 0.46 * syScale) - lastBuildPos.y, pz = playerPos.z - lastBuildPos.z;
+    const sx = playerSkinScale.at(0), syScale = playerSkinScale.at(1), sz = playerSkinScale.at(2);
+    const px = playerPos.x - lastBuildPos.x, py = (playerPos.y - m.eye + 0.46 * syScale) - lastBuildPos.y, pz = playerPos.z - lastBuildPos.z;
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const scaleMat = [sx,0,0,0, 0,syScale,0,0, 0,0,sz,0, 0,0,0,1];
-    const rotXMat  = [1,0,0,0, 0,cp,sp,0, 0,-sp,cp,0, 0,0,0,1];
-    const rotYMat  = [cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1];
+    const scaleMat = new Array(sx,0,0,0, 0,syScale,0,0, 0,0,sz,0, 0,0,0,1);
+    const rotXMat  = new Array(1,0,0,0, 0,cp,sp,0, 0,-sp,cp,0, 0,0,0,1);
+    const rotYMat  = new Array(cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, px,py,pz,1);
     const modelMat = mulMat4(mulMat4(mulMat4(scaleMat, rotXMat), rotYMat), vpMatrix);
     drawMesh(playerSphereMesh, playerTex, modelMat);
     drawMesh(playerNoseMesh, noseTex, modelMat);
@@ -102,17 +145,34 @@ function getCameraEyePos() {
 
 function getViewProj(aspect, anchorPos) {
   const f = 1.0 / Math.tan(Math.PI / 6), near = 0.1, far = 180.0;
-  const proj = [f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)/(near-far),-1, 0,0,(2*far*near)/(near-far),0];
+  const proj = new Array(f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)/(near-far),-1, 0,0,(2*far*near)/(near-far),0);
   const camYaw = cameraMode === 3 ? yaw + Math.PI : yaw, camPitch = cameraMode === 3 ? -pitch : pitch;
   const cy = Math.cos(-camYaw), sy = Math.sin(-camYaw), cp = Math.cos(-camPitch), sp = Math.sin(-camPitch);
   const cam = getCameraEyePos(), rx = cam.x - anchorPos.x, ry = cam.y - anchorPos.y, rz = cam.z - anchorPos.z;
-  return mulMat4(mulMat4(mulMat4([1,0,0,0,0,1,0,0,0,0,1,0,-rx,-ry,-rz,1], [cy,0,-sy,0,0,1,0,0,sy,0,cy,0,0,0,0,1]), [1,0,0,0,0,cp,sp,0,0,-sp,cp,0,0,0,0,1]), proj);
+  return mulMat4(mulMat4(mulMat4(new Array(1,0,0,0,0,1,0,0,0,0,1,0,-rx,-ry,-rz,1), new Array(cy,0,-sy,0,0,1,0,0,sy,0,cy,0,0,0,0,1)), new Array(1,0,0,0,0,cp,sp,0,0,-sp,cp,0,0,0,0,1)), proj);
 }
 
 function checkPlayerCollision(ex, ey, ez) {
+  const m = getPlayerMetrics();
+  if (typeof mpConnected !== 'undefined' && mpConnected && typeof remotePlayers !== 'undefined') {
+    const myMinY = ey - m.eye, myMaxY = myMinY + m.height;
+    for (const rp of remotePlayers.values()) {
+      const rx = rp.curX !== undefined ? rp.curX : rp.x;
+      const ry = rp.curY !== undefined ? rp.curY : rp.y;
+      const rz = rp.curZ !== undefined ? rp.curZ : rp.z;
+      const sk = (typeof playerSkinsList !== 'undefined' && playerSkinsList.at(rp.skinIdx)) ? playerSkinsList.at(rp.skinIdx) : null;
+      const rSx = sk ? sk.scale.at(0) : 1.0, rSy = sk ? sk.scale.at(1) : 1.0;
+      const isPl = sk && sk.model === 'plane';
+      const rRad = isPl ? Math.min(0.49, 0.395 * rSx) : Math.max(0.22, 0.3 * rSx);
+      const rH = isPl ? (2.32 * rSy) : Math.max(0.7, 0.92 * rSy);
+      const rEye = isPl ? (2.0 * rSy) : Math.max(0.62, rH * 0.88);
+      const rMinY = ry - rEye, rMaxY = rMinY + rH;
+      if (myMaxY > rMinY + 0.05 && myMinY < rMaxY - 0.05 && Math.hypot(ex - rx, ez - rz) < (m.radius + rRad)) return true;
+    }
+  }
   if (typeof checkHouseCollision === 'function' && checkHouseCollision(ex, ey, ez)) return true;
   if (typeof getBlock !== 'function') return false;
-  const minX = ex - PLAYER_RADIUS, maxX = ex + PLAYER_RADIUS, minY = ey - EYE_HEIGHT, maxY = minY + PLAYER_HEIGHT, minZ = ez - PLAYER_RADIUS, maxZ = ez + PLAYER_RADIUS;
+  const minX = ex - m.radius, maxX = ex + m.radius, minY = ey - m.eye, maxY = minY + m.height, minZ = ez - m.radius, maxZ = ez + m.radius;
   for (let y = Math.floor(minY + 0.001); y <= Math.floor(maxY - 0.001); y++) {
     for (let z = Math.round(minZ); z <= Math.round(maxZ); z++) {
       for (let x = Math.round(minX); x <= Math.round(maxX); x++) {
@@ -122,7 +182,6 @@ function checkPlayerCollision(ex, ey, ez) {
   }
   return false;
 }
-
 const joyZone = document.getElementById('joyZone'), joyStick = document.getElementById('joyStick');
 let joyVec = { x: 0, y: 0 }, joyId = null, mouseJoy = false, lookId = null, mouseLook = false, lx = 0, ly = 0;
 
@@ -134,7 +193,7 @@ function moveJoy(cx, cy) {
 }
 function resetJoy() { joyId = null; mouseJoy = false; joyStick.style.transform = `translate(0px, 0px)`; joyVec.x = 0; joyVec.y = 0; }
 
-joyZone.addEventListener('touchstart', e => { e.stopPropagation(); const t = e.changedTouches[0]; joyId = t.identifier; moveJoy(t.clientX, t.clientY); });
+joyZone.addEventListener('touchstart', e => { e.stopPropagation(); const t = e.changedTouches.item(0); joyId = t.identifier; moveJoy(t.clientX, t.clientY); });
 joyZone.addEventListener('touchmove', e => { e.stopPropagation(); for (let t of e.changedTouches) if (t.identifier === joyId) moveJoy(t.clientX, t.clientY); });
 joyZone.addEventListener('touchend', e => { for (let t of e.changedTouches) if (t.identifier === joyId) resetJoy(); });
 joyZone.addEventListener('mousedown', e => { e.stopPropagation(); mouseJoy = true; moveJoy(e.clientX, e.clientY); });
@@ -159,11 +218,7 @@ if (jumpBtn) {
 
 let lastTime = performance.now();
 function render(now) {
-  // телепорт вверх 
-  if (playerPos.y < -20.0) {
-    playerPos.y = 35.0;
-    velY = 0;
-  }
+  if (playerPos.y < -20.0) { playerPos.y = 35.0; velY = 0; }
   const dt = Math.min(0.05, (now - lastTime) / 1000); lastTime = now;
   if (canvas.width !== canvas.clientWidth || canvas.height !== canvas.clientHeight) {
     canvas.width = canvas.clientWidth; canvas.height = canvas.clientHeight; gl.viewport(0, 0, canvas.width, canvas.height);
@@ -189,4 +244,3 @@ function render(now) {
   requestAnimationFrame(render);
 }
 requestAnimationFrame(render);
-
